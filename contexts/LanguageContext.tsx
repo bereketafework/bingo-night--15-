@@ -1,5 +1,4 @@
-
-import React, { createContext, useState, useContext, useMemo } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { Language } from '../types';
 import { getTranslator, TranslationKey } from '../services/translations';
 
@@ -10,25 +9,37 @@ type LanguageContextType = {
   t_str: (key: TranslationKey, vars?: Record<string, any>) => string;
 };
 
+const STORAGE_KEY = 'bingo_language';
 const LanguageContext = createContext<LanguageContextType | undefined>(undefined);
 
+const readStoredLanguage = (): Language => {
+  try {
+    return localStorage.getItem(STORAGE_KEY) === 'am' ? 'am' : 'en';
+  } catch {
+    return 'en';
+  }
+};
+
 export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [language, setLanguage] = useState<Language>(localStorage.getItem('bingo_language') as Language || 'en');
+  const [language, setLanguageState] = useState<Language>(readStoredLanguage);
 
-  const setLanguageWithStorage = (lang: Language) => {
-    localStorage.setItem('bingo_language', lang);
-    setLanguage(lang);
-  };
+  const setLanguage = useCallback((lang: Language) => {
+    setLanguageState(lang);
+    try {
+      localStorage.setItem(STORAGE_KEY, lang);
+    } catch {
+      // ignore
+    }
+  }, []);
 
-  const { t, t_str } = useMemo(() => getTranslator(language), [language]);
+  // Screen readers and fonts pick the right language from <html lang>.
+  useEffect(() => {
+    document.documentElement.lang = language;
+  }, [language]);
 
-  const value = { language, setLanguage: setLanguageWithStorage, t, t_str };
+  const value = useMemo(() => ({ language, setLanguage, ...getTranslator(language) }), [language, setLanguage]);
 
-  return (
-    <LanguageContext.Provider value={value}>
-      {children}
-    </LanguageContext.Provider>
-  );
+  return <LanguageContext.Provider value={value}>{children}</LanguageContext.Provider>;
 };
 
 export const useLanguage = () => {

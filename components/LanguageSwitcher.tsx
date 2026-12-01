@@ -1,23 +1,37 @@
-
 import React from 'react';
 import { useLanguage } from '../contexts/LanguageContext';
+import { Language } from '../types';
+import { cx } from './ui';
 
-const LanguageSwitcher: React.FC = () => {
-    const { language, setLanguage } = useLanguage();
+const OPTIONS: { value: Language; label: string; name: string }[] = [
+  { value: 'en', label: 'EN', name: 'English' },
+  { value: 'am', label: 'አማ', name: 'አማርኛ' },
+];
 
-    const toggleLanguage = () => {
-        setLanguage(language === 'en' ? 'am' : 'en');
-    };
+const LanguageSwitcher: React.FC<{ className?: string }> = ({ className }) => {
+  const { language, setLanguage } = useLanguage();
 
-    return (
+  return (
+    <div role="radiogroup" aria-label="Language" className={cx('flex rounded-lg bg-black/30 p-0.5 ring-1 ring-white/10 ring-inset', className)}>
+      {OPTIONS.map((option) => (
         <button
-            onClick={toggleLanguage}
-            className="px-3 py-1.5 text-sm font-semibold rounded-lg transition-colors bg-gray-700/80 text-gray-300 hover:bg-gray-700"
-            aria-label={`Switch to ${language === 'en' ? 'Amharic' : 'English'}`}
+          key={option.value}
+          type="button"
+          role="radio"
+          aria-checked={language === option.value}
+          aria-label={option.name}
+          title={option.name}
+          onClick={() => setLanguage(option.value)}
+          className={cx(
+            'h-7 min-w-9 rounded-md px-2 text-[13px] font-semibold transition-colors',
+            language === option.value ? 'bg-white/15 text-white' : 'text-gray-400 hover:text-gray-200',
+          )}
         >
-            {language === 'en' ? 'አማርኛ' : 'English'}
+          {option.label}
         </button>
-    );
+      ))}
+    </div>
+  );
 };
 
 export default LanguageSwitcher;

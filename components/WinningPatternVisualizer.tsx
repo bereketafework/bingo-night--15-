@@ -4,7 +4,7 @@ import { WinningPattern } from '../types';
 
 interface WinningPatternVisualizerProps {
   pattern: WinningPattern;
-  size?: 'small' | 'normal';
+  size?: 'tiny' | 'small' | 'normal';
 }
 
 const getPatternCells = (pattern: WinningPattern): boolean[][] => {
@@ -53,23 +53,23 @@ const getPatternCells = (pattern: WinningPattern): boolean[][] => {
   return grid;
 };
 
+const SIZES = {
+  tiny: { box: 'size-7 p-0.5', gap: 'gap-px', cell: 'rounded-[1px]' },
+  small: { box: 'size-12 p-1', gap: 'gap-0.5', cell: 'rounded-[2px]' },
+  normal: { box: 'size-20 p-1.5', gap: 'gap-1', cell: 'rounded-xs' },
+};
+
 const WinningPatternVisualizer: React.FC<WinningPatternVisualizerProps> = ({ pattern, size = 'normal' }) => {
   const cells = useMemo(() => getPatternCells(pattern), [pattern]);
-
-  const containerClasses = size === 'small' ? 'w-12 h-12 p-1' : 'w-20 h-20 p-1.5';
-  const gapClass = size === 'small' ? 'gap-0.5' : 'gap-1';
-  const cellClasses = size === 'small' ? 'rounded-xs' : 'rounded-sm';
+  const s = SIZES[size];
 
   return (
-    <div className={`flex-shrink-0 bg-gray-900/50 rounded-md ${containerClasses}`}>
-        <div className={`grid grid-cols-5 h-full ${gapClass}`}>
-            {cells.flat().map((isWinning, index) => (
-                <div 
-                    key={index}
-                    className={`aspect-square w-full h-full ${isWinning ? 'bg-amber-400' : 'bg-gray-600/70'} ${cellClasses}`}
-                />
-            ))}
-        </div>
+    <div className={`shrink-0 rounded-md bg-black/40 ring-1 ring-white/10 ${s.box}`} aria-hidden="true">
+      <div className={`grid h-full grid-cols-5 ${s.gap}`}>
+        {cells.flat().map((isWinning, index) => (
+          <div key={index} className={`${isWinning ? 'bg-amber-400' : 'bg-white/10'} ${s.cell}`} />
+        ))}
+      </div>
     </div>
   );
 };

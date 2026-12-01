@@ -98,20 +98,44 @@ export interface ChatMessage {
     text: string;
 }
 
+/** Lobby settings the host shares with players before the game starts. */
+export interface LobbyConfig {
+  pattern: WinningPattern;
+  speed: number;
+  stake: number;
+  language: Language;
+  prize: number;
+  totalPlayers: number;
+  callingMode: 'AUTOMATIC' | 'MANUAL';
+  markingMode: 'AUTOMATIC' | 'MANUAL';
+}
+
+/** What players learn about each other: no cards. */
+export interface PlayerSummary {
+  id: string;
+  name: string;
+  ready: boolean;
+}
+
+/** Why the host refused or dropped a player (translated on the player side). */
+export type HostErrorCode = 'GAME_STARTED' | 'NO_CARD' | 'LOBBY_CLOSED';
+
 export type NetworkMessageType =
   | 'PLAYER_JOIN_REQUEST' // Player -> Host: Asks to join the lobby
   | 'WELCOME_PLAYER'      // Host -> Player: Confirms join, sends lobby state
-  | 'PLAYER_LEFT'         // Host -> All: Notifies that a player has disconnected
   | 'LOBBY_UPDATE'        // Host -> All: Sends updated list of players
   | 'CONFIG_UPDATE'       // Host -> All: Sends updated game settings to lobby
   | 'CARD_SELECTION'      // Player -> Host: Player sends their chosen card
   | 'CARD_ACCEPTED'       // Host -> Player: Confirms card is unique
   | 'CARD_REJECTED_DUPLICATE' // Host -> Player: Notifies player their card is taken
-  | 'GAME_START'          // Host -> All: Starts the game for everyone
+  | 'GAME_START'          // Host -> Player: Starts the game, with the player's confirmed card
   | 'NUMBER_CALL'         // Host -> All: Announces the next number
   | 'BINGO'               // Player -> Host: Player claims they have a bingo
+  | 'BINGO_REJECTED'      // Host -> Player: The claim did not match the called numbers
   | 'WINNER_ANNOUNCED'    // Host -> All: Declares the winner and ends the game
-  | 'ERROR';              // Host -> Player: e.g., game full, invalid ID
+  | 'GAME_ENDED'          // Host -> All: The host stopped the game without a winner
+  | 'NEW_ROUND'           // Host -> All: Back to the lobby for another round
+  | 'ERROR';              // Host -> Player: { code: HostErrorCode, message }
 
 export interface NetworkMessage {
     type: NetworkMessageType;

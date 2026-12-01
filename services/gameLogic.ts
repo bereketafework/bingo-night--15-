@@ -47,6 +47,37 @@ export const getBingoLetter = (num: number): string => {
   return '';
 };
 
+/** True for a well-formed 5x5 card: FREE centre, unique numbers in each column's range. */
+export const isValidCard = (card: unknown): card is BingoCard => {
+  if (!Array.isArray(card) || card.length !== 5) return false;
+  const seen = new Set<number>();
+  for (let r = 0; r < 5; r++) {
+    const row = card[r];
+    if (!Array.isArray(row) || row.length !== 5) return false;
+    for (let c = 0; c < 5; c++) {
+      const cell = row[c];
+      if (r === 2 && c === 2) {
+        if (cell !== 'FREE') return false;
+        continue;
+      }
+      const [min, max] = NUMBER_RANGES[BINGO_LETTERS[c]];
+      if (!Number.isInteger(cell) || cell < min || cell > max || seen.has(cell)) return false;
+      seen.add(cell);
+    }
+  }
+  return true;
+};
+
+/** Marks the FREE space and every cell whose number has been called. */
+export const marksFromCalls = (card: BingoCard, called: Iterable<number>): boolean[][] => {
+  const calledSet = called instanceof Set ? called : new Set(called);
+  return card.map(row => row.map(cell => cell === 'FREE' || calledSet.has(cell as number)));
+};
+
+/** A fresh set of marks with only the FREE space marked. */
+export const initialMarks = (): boolean[][] =>
+  Array.from({ length: 5 }, (_, r) => Array.from({ length: 5 }, (_, c) => r === 2 && c === 2));
+
 export const areCardsIdentical = (cardA: BingoCard, cardB: BingoCard): boolean => {
     if (!cardA || !cardB || cardA.length !== 5 || cardA[0].length !== 5 || cardB.length !== 5 || cardB[0].length !== 5) {
         return false;
@@ -213,17 +244,23 @@ const startResumeInterval = () => {
  */
 const getVoices = (): Promise<SpeechSynthesisVoice[]> => {
     return new Promise((resolve) => {
-        const voiceList = window.speechSynthesis.getVoices();
+        const synth = window.speechSynthesis;
+        const voiceList = synth.getVoices();
         if (voiceList.length > 0) {
             voices = voiceList;
             resolve(voiceList);
             return;
         }
-        window.speechSynthesis.onvoiceschanged = () => {
-            voices = window.speechSynthesis.getVoices();
+        const finish = () => {
+            clearTimeout(timer);
+            synth.removeEventListener('voiceschanged', finish);
+            voices = synth.getVoices();
             resolve(voices);
-            window.speechSynthesis.onvoiceschanged = null; // Clean up listener
         };
+        // Browsers without installed voices never fire 'voiceschanged', so give up
+        // after a moment and speak with the default voice instead of waiting forever.
+        const timer = window.setTimeout(finish, 1500);
+        synth.addEventListener('voiceschanged', finish);
     });
 };
 

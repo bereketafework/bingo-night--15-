@@ -168,3 +168,58 @@ export const Cog6ToothIcon: React.FC<IconProps> = ({ className }) => (
         <path fillRule="evenodd" d="M11.078 2.25c-.917 0-1.699.663-1.85 1.567L9.05 5.85C8.001 6.064 7.022 6.56 6.157 7.213L4.71 6.47a1.875 1.875 0 00-2.15.588L1.22 8.654a1.875 1.875 0 00.588 2.15l1.043.892a7.468 7.468 0 000 2.608l-1.043.892a1.875 1.875 0 00-.588 2.15l1.34 1.597a1.875 1.875 0 002.15.588l1.454-.742a7.502 7.502 0 004.108 3.918l.175 2.042a1.875 1.875 0 001.85 1.567h2.844c.917 0 1.699-.663 1.85-1.567l.175-2.042a7.502 7.502 0 004.108-3.918l1.454.742a1.875 1.875 0 002.15-.588l1.34-1.597a1.875 1.875 0 00-.588-2.15l-1.043-.892a7.468 7.468 0 000-2.608l1.043.892a1.875 1.875 0 00.588-2.15l-1.34-1.597a1.875 1.875 0 00-2.15-.588l-1.454.742a7.496 7.496 0 00-4.108-3.918l-.175-2.042A1.875 1.875 0 0013.922 2.25h-2.844zM12 8.25a3.75 3.75 0 100 7.5 3.75 3.75 0 000-7.5z" clipRule="evenodd" />
     </svg>
 );
+// --- Outline icons (Heroicons v2 paths) ---
+
+const OutlineIcon: React.FC<IconProps & { d: string }> = ({ className, d }) => (
+  <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.8} stroke="currentColor" className={className || 'w-6 h-6'} aria-hidden="true">
+    <path strokeLinecap="round" strokeLinejoin="round" d={d} />
+  </svg>
+);
+
+export const LinkIcon: React.FC<IconProps> = ({ className }) => (
+  <OutlineIcon className={className} d="M13.19 8.688a4.5 4.5 0 0 1 1.242 7.244l-4.5 4.5a4.5 4.5 0 0 1-6.364-6.364l1.757-1.757m13.35-.622 1.757-1.757a4.5 4.5 0 0 0-6.364-6.364l-4.5 4.5a4.5 4.5 0 0 0 1.242 7.244" />
+);
+
+export const ShareIcon: React.FC<IconProps> = ({ className }) => (
+  <OutlineIcon className={className} d="M7.217 10.907a2.25 2.25 0 1 0 0 2.186m0-2.186c.18.324.283.696.283 1.093s-.103.77-.283 1.093m0-2.186 9.566-5.314m-9.566 7.5 9.566 5.314m0 0a2.25 2.25 0 1 0 3.935 2.186 2.25 2.25 0 0 0-3.935-2.186Zm0-12.814a2.25 2.25 0 1 0 3.933-2.185 2.25 2.25 0 0 0-3.933 2.185Z" />
+);
+
+export const CopyIcon: React.FC<IconProps> = ({ className }) => (
+  <OutlineIcon className={className} d="M16.5 8.25V6a2.25 2.25 0 0 0-2.25-2.25H6A2.25 2.25 0 0 0 3.75 6v8.25A2.25 2.25 0 0 0 6 16.5h2.25m8.25-8.25H18a2.25 2.25 0 0 1 2.25 2.25V18A2.25 2.25 0 0 1 18 20.25h-7.5A2.25 2.25 0 0 1 8.25 18v-1.5m8.25-8.25h-6a2.25 2.25 0 0 0-2.25 2.25v6" />
+);
+
+export const CheckIcon: React.FC<IconProps> = ({ className }) => (
+  <OutlineIcon className={className} d="m4.5 12.75 6 6 9-13.5" />
+);
+
+export const TrashIcon: React.FC<IconProps> = ({ className }) => (
+  <OutlineIcon className={className} d="m14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0" />
+);
+
+export const KeyIcon: React.FC<IconProps> = ({ className }) => (
+  <OutlineIcon className={className} d="M15.75 5.25a3 3 0 0 1 3 3m3 0a6 6 0 0 1-7.029 5.912c-.563-.097-1.159.026-1.563.43L10.5 17.25H8.25v2.25H6v2.25H2.25v-2.818c0-.597.237-1.17.659-1.591l6.499-6.499c.404-.404.527-1 .43-1.563A6 6 0 1 1 21.75 8.25Z" />
+);
+
+export const DownloadIcon: React.FC<IconProps> = ({ className }) => (
+  <OutlineIcon className={className} d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5M16.5 12 12 16.5m0 0L7.5 12m4.5 4.5V3" />
+);
+
+export const ExpandIcon: React.FC<IconProps> = ({ className }) => (
+  <OutlineIcon className={className} d="M3.75 3.75v4.5m0-4.5h4.5m-4.5 0L9 9M3.75 20.25v-4.5m0 4.5h4.5m-4.5 0L9 15M20.25 3.75h-4.5m4.5 0v4.5m0-4.5L15 9m5.25 11.25h-4.5m4.5 0v-4.5m0 4.5L15 15" />
+);
+
+export const CollapseIcon: React.FC<IconProps> = ({ className }) => (
+  <OutlineIcon className={className} d="M9 9V4.5M9 9H4.5M9 9 3.75 3.75M9 15v4.5M9 15H4.5M9 15l-5.25 5.25M15 9h4.5M15 9V4.5M15 9l5.25-5.25M15 15h4.5M15 15v4.5m0-4.5 5.25 5.25" />
+);
+
+export const GridIcon: React.FC<IconProps> = ({ className }) => (
+  <OutlineIcon className={className} d="M3.75 6A2.25 2.25 0 0 1 6 3.75h2.25A2.25 2.25 0 0 1 10.5 6v2.25a2.25 2.25 0 0 1-2.25 2.25H6a2.25 2.25 0 0 1-2.25-2.25V6ZM3.75 15.75A2.25 2.25 0 0 1 6 13.5h2.25a2.25 2.25 0 0 1 2.25 2.25V18a2.25 2.25 0 0 1-2.25 2.25H6A2.25 2.25 0 0 1 3.75 18v-2.25ZM13.5 6a2.25 2.25 0 0 1 2.25-2.25H18A2.25 2.25 0 0 1 20.25 6v2.25A2.25 2.25 0 0 1 18 10.5h-2.25a2.25 2.25 0 0 1-2.25-2.25V6ZM13.5 15.75a2.25 2.25 0 0 1 2.25-2.25H18a2.25 2.25 0 0 1 2.25 2.25V18A2.25 2.25 0 0 1 18 20.25h-2.25A2.25 2.25 0 0 1 13.5 18v-2.25Z" />
+);
+
+export const StackIcon: React.FC<IconProps> = ({ className }) => (
+  <OutlineIcon className={className} d="M6 6.878V6a2.25 2.25 0 0 1 2.25-2.25h7.5A2.25 2.25 0 0 1 18 6v.878m-12 0c.235-.083.487-.128.75-.128h10.5c.263 0 .515.045.75.128m-12 0A2.25 2.25 0 0 0 4.5 9v.878m13.5-3A2.25 2.25 0 0 1 19.5 9v.878m0 0a2.246 2.246 0 0 0-.75-.128H5.25c-.263 0-.515.045-.75.128m15 0A2.25 2.25 0 0 1 21 12v6a2.25 2.25 0 0 1-2.25 2.25H5.25A2.25 2.25 0 0 1 3 18v-6c0-.98.626-1.813 1.5-2.122" />
+);
+
+export const WarningIcon: React.FC<IconProps> = ({ className }) => (
+  <OutlineIcon className={className} d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126ZM12 15.75h.007v.008H12v-.008Z" />
+);

@@ -1,105 +1,80 @@
-
-
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { GameAuditLog } from '../types';
+import { getGameLogs } from '../services/api';
+import { useLanguage } from '../contexts/LanguageContext';
 import AuditTrailView from './AuditTrailView';
-import { BackArrowIcon, CloseIcon, UserCircleIcon } from './icons';
-import { getGameLogs } from '../services/db';
+import { AuditLogIcon, BackArrowIcon } from './icons';
+import { Button, EmptyState, Modal, Panel, Spinner } from './ui';
 
-interface AuditScreenProps {
-  onBack: () => void;
-}
-
-const AuditScreen: React.FC<AuditScreenProps> = ({ onBack }) => {
-  const [logs, setLogs] = useState<GameAuditLog[]>([]);
-  const [selectedLog, setSelectedLog] = useState<GameAuditLog | null>(null);
+/** A manager's own game history (the server only returns their games). */
+const AuditScreen: React.FC<{ onBack: () => void }> = ({ onBack }) => {
+  const { t, t_str } = useLanguage();
+  const [logs, setLogs] = useState<GameAuditLog[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [selected, setSelected] = useState<GameAuditLog | null>(null);
 
   useEffect(() => {
-    const loadLogs = async () => {
-        const storedLogs = await getGameLogs();
-        // The service now sorts by date, but we can re-sort just in case.
-        storedLogs.sort((a, b) => new Date(b.startTime).getTime() - new Date(a.startTime).getTime());
-        setLogs(storedLogs);
-    };
-    loadLogs();
+    getGameLogs({ period: 'all' })
+      .then(setLogs)
+      .catch((err) => setError(err.message));
   }, []);
 
   return (
-    <div className="w-full max-w-7xl mx-auto p-4 sm:p-6 md:p-8 bg-gray-900/50 border border-gray-700/50 backdrop-blur-md rounded-2xl shadow-2xl animate-fade-in">
-      <div className="flex justify-between items-center mb-8">
-        <h1 className="text-3xl lg:text-4xl font-bold text-white font-inter">Game History</h1>
-        <button 
-            onClick={onBack} 
-            className="flex items-center gap-2 px-4 py-2 text-sm font-semibold text-gray-300 bg-gray-700 rounded-lg hover:bg-gray-600 hover:text-white transition-colors"
-        >
-          <BackArrowIcon className="w-5 h-5" />
-          Back to Setup
-        </button>
+    <div className="space-y-6 animate-fade-in">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="font-display text-3xl font-extrabold tracking-tight text-white lg:text-4xl">{t('game_history')}</h1>
+          <p className="mt-1 text-gray-400">{t('game_history_description')}</p>
+        </div>
+        <Button icon={<BackArrowIcon />} onClick={onBack}>
+          {t('back_to_setup')}
+        </Button>
       </div>
 
-      <div className="max-h-[65vh] overflow-y-auto pr-2">
-        {logs.length === 0 ? (
-            <div className="text-center text-gray-400 py-16">
-                <p className="text-lg">No game history found.</p>
-                <p className="text-sm">Play a game to see its audit log here.</p>
-            </div>
-        ) : (
-            <div className="space-y-3">
-            {logs.map(log => (
-                <div 
-                    key={log.gameId} 
-                    onClick={() => setSelectedLog(log)} 
-                    className="bg-gray-800/70 border border-gray-700/60 rounded-lg p-4 grid grid-cols-2 md:grid-cols-6 gap-4 items-center cursor-pointer hover:bg-gray-800 hover:border-amber-500/50 transition-all"
-                >
-                <div className="md:col-span-2">
-                    <p className="text-xs lg:text-sm text-gray-400">Game ID</p>
-                    <p className="font-mono text-sm lg:text-base text-white truncate" title={log.gameId}>{log.gameId}</p>
-                </div>
-                <div>
-                    <p className="text-xs lg:text-sm text-gray-400">Date</p>
-                    <p className="text-sm lg:text-base text-white">{new Date(log.startTime).toLocaleString()}</p>
-                </div>
-                <div>
-                    <p className="text-xs lg:text-sm text-gray-400">Manager</p>
-                     <p className="text-sm lg:text-base text-white flex items-center gap-1.5"><UserCircleIcon className="w-4 h-4 text-gray-400"/> {log.managerName}</p>
-                </div>
-                <div>
-                    <p className="text-xs lg:text-sm text-gray-400">Winner</p>
-                    <p className="text-sm lg:text-base font-bold text-amber-400 flex items-center gap-1.5">{log.winner?.name || 'N/A'}</p>
-                </div>
-                <div className="text-right">
-                    <p className="text-xs lg:text-sm text-gray-400">Prize Won</p>
-                    <p className="text-lg lg:text-xl font-bold text-green-400">${log.settings.prize.toFixed(2)}</p>
-                </div>
-                </div>
-            ))}
-            </div>
-        )}
-       </div>
-
-      {selectedLog && (
-        <div className="fixed inset-0 bg-black bg-opacity-80 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-fade-in" onClick={() => setSelectedLog(null)}>
-          <div className="w-full max-w-6xl relative" onClick={e => e.stopPropagation()}>
-             <button
-                onClick={() => setSelectedLog(null)}
-                className="absolute -top-4 -right-2 z-10 p-2 bg-gray-800 rounded-full text-white hover:bg-gray-700 transition-colors"
-                aria-label="Close audit trail"
-             >
-                <CloseIcon className="w-6 h-6" />
-             </button>
-             <AuditTrailView auditLog={selectedLog} />
+      <Panel className="overflow-hidden">
+        {error ? (
+          <EmptyState title={t('error_loading_history')} description={error} />
+        ) : logs === null ? (
+          <div className="flex justify-center py-16 text-gray-500">
+            <Spinner className="size-6" />
           </div>
-        </div>
-      )}
-       <style>{`
-        @keyframes fade-in {
-            from { opacity: 0; }
-            to { opacity: 1; }
-        }
-        .animate-fade-in {
-            animation: fade-in 0.3s ease-out forwards;
-        }
-      `}</style>
+        ) : logs.length === 0 ? (
+          <EmptyState icon={<AuditLogIcon />} title={t('no_game_history')} description={t('no_game_history_hint')} />
+        ) : (
+          <ul className="divide-y divide-white/5">
+            {logs.map((log) => (
+              <li key={log.gameId}>
+                <button
+                  type="button"
+                  onClick={() => setSelected(log)}
+                  className="grid w-full grid-cols-2 items-center gap-3 px-5 py-4 text-left transition-colors hover:bg-white/[0.03] md:grid-cols-[1.4fr_1fr_1fr_auto]"
+                >
+                  <div className="min-w-0">
+                    <p className="text-xs text-gray-500">{new Date(log.startTime).toLocaleString()}</p>
+                    <p className="truncate font-mono text-sm text-gray-300">{log.gameId}</p>
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs text-gray-500">{t('winner')}</p>
+                    <p className="truncate font-semibold text-amber-300">{log.winner?.name ?? '—'}</p>
+                  </div>
+                  <div>
+                    <p className="text-xs text-gray-500">{t('cards_played')}</p>
+                    <p className="font-semibold text-gray-200">{log.settings.numberOfPlayers}</p>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-xs text-gray-500">{t('prize_won')}</p>
+                    <p className="font-mono text-lg font-bold text-emerald-400">${log.settings.prize.toFixed(2)}</p>
+                  </div>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Panel>
+
+      <Modal open={!!selected} onClose={() => setSelected(null)} title={t_str('audit_trail')} size="xl">
+        <div className="p-4 pt-12 sm:p-6 sm:pt-12">{selected && <AuditTrailView auditLog={selected} />}</div>
+      </Modal>
     </div>
   );
 };

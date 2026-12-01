@@ -1,359 +1,392 @@
-
-import React, { useState, useMemo, useEffect } from 'react';
-import { WinningPattern, GameSettings, BingoCard, Language, User, Player as RemotePlayer } from '../types';
-import { WINNING_PATTERNS_CONFIG, WINNING_PATTERNS } from '../constants';
-import { GamepadIcon, SpeedIcon, LogoutIcon, UsersIcon, StakeIcon, PrizeIcon, StarIcon, CheckCircleIcon, AuditLogIcon, ChevronDownIcon, ChevronUpIcon, EyeIcon, EyeSlashIcon, PlayIcon } from './icons';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { BingoCard, GameSettings, LobbyConfig, PlayerSummary, User, WinningPattern } from '../types';
+import { PATTERN_TEXT, WINNING_PATTERNS } from '../constants';
 import { generateBingoCard } from '../services/gameLogic';
-import { BINGO_LETTERS } from '../constants';
-import { getSetting, getEnabledWinningPatterns } from '../services/db';
-import WinningPatternVisualizer from './WinningPatternVisualizer';
+import { getEnabledWinningPatterns, getSetting } from '../services/api';
+import { joinLink } from '../services/peer';
 import { useLanguage } from '../contexts/LanguageContext';
+import { useToast } from './Toast';
+import WinningPatternVisualizer from './WinningPatternVisualizer';
+import type { HostingState } from './ManagerView';
+import {
+  CopyIcon,
+  EyeIcon,
+  EyeSlashIcon,
+  GamepadIcon,
+  PlayIcon,
+  RefreshIcon,
+  ShareIcon,
+  StackIcon,
+  UsersIcon,
+} from './icons';
+import { Badge, Button, EmptyState, FieldLabel, IconButton, MiniCard, Panel, PanelHeader, SegmentedControl, Spinner, TextField, cx } from './ui';
+
+const CARD_CHOICES = 12;
+const DEFAULT_PRIZE_PERCENTAGE = 0.7;
 
 interface GameSetupProps {
   manager: User;
-  onStartGame: (settings: GameSettings, remotePlayers: RemotePlayer[]) => void;
-  onLogout: () => void;
-  onViewAudit: () => void;
-  isHosting: boolean;
-  onHostGame: () => void;
+  config: LobbyConfig;
+  onConfigChange: (update: Partial<LobbyConfig>) => void;
+  hosting: HostingState;
   gameId: string | null;
-  remotePlayers: RemotePlayer[];
-  lobbyConfig: {
-    pattern: WinningPattern;
-    speed: number;
-    stake: number;
-    language: Language;
-    prize: number;
-    totalPlayers: number;
-    callingMode: 'AUTOMATIC' | 'MANUAL';
-    markingMode: 'AUTOMATIC' | 'MANUAL';
-  };
-  onConfigChange: React.Dispatch<React.SetStateAction<any>>;
+  players: PlayerSummary[];
+  onOpenLobby: () => void;
+  onCloseLobby: () => void;
+  onStart: (settings: GameSettings) => void;
 }
 
-const SetupCard: React.FC<{ children: React.ReactNode, className?: string }> = ({ children, className }) => (
-    <div className={`bg-gray-800/70 border border-gray-700/50 p-4 sm:p-6 rounded-xl space-y-4 backdrop-blur-sm ${className}`}>
-        {children}
-    </div>
-);
+const money = (value: number) => `$${value.toFixed(2)}`;
 
-
-const SelectableBingoCard: React.FC<{ card: BingoCard, isSelected: boolean, onClick: () => void, cardId: number }> = ({ card, isSelected, onClick, cardId }) => {
-  return (
-    <div 
-      onClick={onClick}
-      className={`relative bg-gray-800 p-2 rounded-lg shadow-md border-2 transition-all duration-200 cursor-pointer hover:border-amber-400/70 hover:scale-105 ${isSelected ? 'border-amber-500 ring-2 ring-amber-500/50' : 'border-gray-700/80'}`}
-    >
-      <h4 className="text-center font-bold text-xs mb-1 text-gray-400">Card #{cardId + 1}</h4>
-      <div className="grid grid-cols-5 gap-0.5">
-        {BINGO_LETTERS.map(letter => (
-          <div key={letter} className="text-center text-[10px] sm:text-xs font-bold text-amber-500/80">{letter}</div>
-        ))}
-        {card.flat().map((cell, index) => (
-          <div key={index} className="aspect-square flex items-center justify-center rounded-sm bg-gray-700/50">
-            {cell === 'FREE' ?
-              <StarIcon className="w-3 h-3 text-yellow-400" /> :
-              <span className="text-[10px] sm:text-xs lg:text-sm font-roboto-mono text-white/90">{cell}</span>
-            }
-          </div>
-        ))}
-      </div>
-      {isSelected && (
-        <div className="absolute inset-0 bg-amber-500/20 rounded-md flex items-center justify-center">
-            <div className="p-1 bg-amber-500 rounded-full">
-                <CheckCircleIcon className="w-6 h-6 text-white"/>
-            </div>
-        </div>
-      )}
-    </div>
-  );
-};
-
-
-const GameSetup: React.FC<GameSetupProps> = ({ manager, onStartGame, onLogout, onViewAudit, isHosting, onHostGame, gameId, remotePlayers, lobbyConfig, onConfigChange }) => {
-  const { pattern, speed, stake, language, prize, totalPlayers, callingMode, markingMode } = lobbyConfig;
+const GameSetup: React.FC<GameSetupProps> = ({
+  manager,
+  config,
+  onConfigChange,
+  hosting,
+  gameId,
+  players,
+  onOpenLobby,
+  onCloseLobby,
+  onStart,
+}) => {
+  const { pattern, speed, stake, language, callingMode, markingMode } = config;
   const { t, t_str } = useLanguage();
+  const toast = useToast();
 
-  const [generatedCards, setGeneratedCards] = useState<BingoCard[]>([]);
-  const [selectedCardIndices, setSelectedCardIndices] = useState<number[]>([]);
-  const [showCardSelection, setShowCardSelection] = useState<boolean>(true);
-  const [prizePercentage, setPrizePercentage] = useState<number>(0.7); // Default fallback
-  const [enabledPatterns, setEnabledPatterns] = useState<WinningPattern[]>([]);
-  const [isGameIdVisible, setIsGameIdVisible] = useState<boolean>(true);
+  const [cards, setCards] = useState<BingoCard[]>(() => Array.from({ length: CARD_CHOICES }, generateBingoCard));
+  const [selected, setSelected] = useState<number[]>([]);
+  const [prizePercentage, setPrizePercentage] = useState(DEFAULT_PRIZE_PERCENTAGE);
+  const [enabledPatterns, setEnabledPatterns] = useState<WinningPattern[] | null>(null);
+  const [stakeInput, setStakeInput] = useState(String(stake));
+  const [showGameId, setShowGameId] = useState(true);
+  const linkInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    const setup = async () => {
-        const cards = Array.from({ length: 15 }, () => generateBingoCard());
-        setGeneratedCards(cards);
-        
-        const storedPercentage = await getSetting('winner_prize_percentage');
-        if (storedPercentage) {
-            setPrizePercentage(parseFloat(storedPercentage));
-        }
-        
-        const patterns = await getEnabledWinningPatterns();
-        setEnabledPatterns(patterns);
-        // If the currently selected pattern is not in the enabled list, default to the first enabled one.
-        if (!patterns.includes(lobbyConfig.pattern)) {
-            onConfigChange((c: any) => ({ ...c, pattern: patterns[0] || WINNING_PATTERNS[0] }));
-        }
+    let cancelled = false;
+    (async () => {
+      const [percentage, patterns] = await Promise.all([
+        getSetting('winner_prize_percentage').catch(() => null),
+        getEnabledWinningPatterns(),
+      ]);
+      if (cancelled) return;
+      const parsed = percentage === null ? NaN : parseFloat(percentage);
+      if (Number.isFinite(parsed)) setPrizePercentage(parsed);
+      setEnabledPatterns(patterns);
+      if (patterns.length > 0 && !patterns.includes(config.pattern)) onConfigChange({ pattern: patterns[0] });
+    })();
+    return () => {
+      cancelled = true;
     };
-    setup();
   }, []);
-  
-  const managerCardsCount = selectedCardIndices.length;
-  const currentTotalPlayers = managerCardsCount + remotePlayers.length;
-  const totalStake = useMemo(() => stake * currentTotalPlayers, [stake, currentTotalPlayers]);
-  const possiblePrize = useMemo(() => totalStake * prizePercentage, [totalStake, prizePercentage]);
 
+  const readyPlayers = players.filter((p) => p.ready).length;
+  const totalCards = selected.length + readyPlayers;
+  const totalStake = stake * totalCards;
+  const prize = totalStake * prizePercentage;
+
+  // Players in the lobby see the live card count and prize.
   useEffect(() => {
-    if (possiblePrize !== prize || currentTotalPlayers !== totalPlayers) {
-        onConfigChange((c: any) => ({
-            ...c,
-            prize: possiblePrize,
-            totalPlayers: currentTotalPlayers,
-        }));
+    if (config.prize !== prize || config.totalPlayers !== totalCards) {
+      onConfigChange({ prize, totalPlayers: totalCards });
     }
-  }, [possiblePrize, prize, currentTotalPlayers, totalPlayers, onConfigChange]);
+  }, [prize, totalCards, config.prize, config.totalPlayers]);
 
-  const handleCardSelect = (index: number) => {
-    setSelectedCardIndices(prev => {
-        const isSelected = prev.includes(index);
-        if (isSelected) {
-            return prev.filter(i => i !== index);
-        } else {
-            return [...prev, index];
-        }
+  const commitStake = (raw: string) => {
+    const value = Math.max(1, Math.min(10000, Math.floor(Number(raw) || 0)));
+    setStakeInput(String(value));
+    onConfigChange({ stake: value });
+  };
+
+  const toggleCard = (index: number) =>
+    setSelected((prev) => (prev.includes(index) ? prev.filter((i) => i !== index) : [...prev, index]));
+
+  const regenerateCards = () => {
+    setCards(Array.from({ length: CARD_CHOICES }, generateBingoCard));
+    setSelected([]);
+  };
+
+  const link = gameId ? joinLink(gameId) : '';
+
+  const copyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(link);
+      toast.success(t_str('link_copied'));
+    } catch {
+      // Clipboard API needs a secure context (e.g. not plain http on a LAN IP).
+      linkInputRef.current?.select();
+      toast.info(t_str('link_copy_manually'));
+    }
+  };
+
+  const shareLink = () => {
+    navigator.share?.({ title: t_str('app_title'), text: t_str('share_text', { gameId: gameId ?? '' }), url: link }).catch(() => {});
+  };
+
+  const blockers: string[] = [];
+  if (enabledPatterns && enabledPatterns.length === 0) blockers.push(t_str('no_winning_patterns_enabled'));
+  if (totalCards < 2) blockers.push(t_str('at_least_2_cards_required'));
+
+  const handleStart = () => {
+    if (blockers.length > 0 || hosting !== 'open') return;
+    onStart({
+      pattern,
+      speed,
+      stake,
+      prize,
+      language,
+      callingMode,
+      markingMode,
+      selectedCards: selected.map((index) => ({ card: cards[index], id: `manager-card-${index + 1}` })),
+      totalPlayers: totalCards,
     });
   };
 
-  const speedOptions = [
-    { label: t_str('slow'), value: 4000 },
-    { label: t_str('normal'), value: 3000 },
-    { label: t_str('fast'), value: 2000 },
-  ];
-
-  const handleStart = () => {
-    if (stake < 1 || enabledPatterns.length === 0 || totalPlayers < 2) return;
-
-    const selectedCards = selectedCardIndices.map(index => ({
-        card: generatedCards[index],
-        id: `manager-card-${index + 1}`
-    }));
-    
-    onStartGame({
-        pattern,
-        speed,
-        stake,
-        prize: possiblePrize,
-        selectedCards,
-        language,
-        callingMode,
-        markingMode,
-        totalPlayers: 0, // This will be recalculated in ManagerView
-    }, remotePlayers);
-  }
-  
-  const handleStakeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const value = e.target.value;
-    const numValue = value === '' ? 0 : parseInt(value, 10);
-    
-    if (!isNaN(numValue)) {
-      const clampedValue = Math.max(0, Math.min(numValue, 10000));
-      onConfigChange((c: any) => ({ ...c, stake: clampedValue }));
-    }
-  };
-
-  const handleStakeBlur = () => {
-    if (stake < 1) {
-      onConfigChange((c: any) => ({ ...c, stake: 1 }));
-    }
-  };
-
+  const speedOptions = useMemo(
+    () => [
+      { value: 4000, label: t_str('slow') },
+      { value: 3000, label: t_str('normal') },
+      { value: 2000, label: t_str('fast') },
+    ],
+    [t_str],
+  );
 
   return (
-    <div className="w-full max-w-7xl mx-auto p-4 sm:p-6 md:p-8 bg-gray-900/50 border border-gray-700/50 backdrop-blur-md rounded-2xl shadow-2xl">
-      <div className="flex flex-col sm:flex-row justify-between items-start gap-4">
+    <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_25rem] animate-fade-in">
+      <div className="min-w-0 space-y-6">
         <div>
-          <h1 className="text-3xl lg:text-4xl 2xl:text-5xl font-bold text-white font-inter">{t('game_setup_title')}</h1>
-          <p className="mt-1 text-base sm:text-lg text-gray-400">{t('welcome_manager', { name: manager.name })}</p>
+          <h1 className="font-display text-3xl font-extrabold tracking-tight text-white lg:text-4xl">{t('game_setup_title')}</h1>
+          <p className="mt-1 text-gray-400">{t('welcome_manager', { name: manager.name })}</p>
         </div>
-        <div className="flex items-center gap-2 self-start sm:self-center">
-            <button onClick={onViewAudit} className="flex items-center gap-2 px-4 py-2 text-sm font-semibold text-gray-300 bg-gray-700 rounded-lg hover:bg-blue-600 hover:text-white transition-colors">
-              <AuditLogIcon className="w-4 h-4" /> {t('game_history')}
-            </button>
-            <button onClick={onLogout} className="flex items-center gap-2 px-4 py-2 text-sm font-semibold text-gray-300 bg-gray-700 rounded-lg hover:bg-red-600 hover:text-white transition-colors">
-              <LogoutIcon className="w-4 h-4" /> {t('logout')}
-            </button>
-        </div>
-      </div>
 
-      <div className="mt-8 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-        {/* Game Settings */}
-        <div className="lg:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-6">
-            <SetupCard>
-                <label className="flex items-center gap-3 text-lg sm:text-xl font-semibold text-white mb-2 font-inter"><GamepadIcon className="w-6 h-6 text-amber-400" /> {t('win_condition')}</label>
-                <div className="space-y-3">
-                    {enabledPatterns.length > 0 ? enabledPatterns.map((p) => (
-                      <button key={p} onClick={() => onConfigChange((c:any) => ({...c, pattern: p}))} disabled={isHosting} className={`w-full p-3 text-left rounded-lg transition-all duration-200 border-2 flex gap-4 items-center ${pattern === p ? 'bg-amber-500/10 border-amber-500 ring-2 ring-amber-500/50' : 'bg-gray-700/50 border-gray-600/50 hover:border-amber-500/50'} ${isHosting ? 'cursor-not-allowed opacity-70' : ''}`}>
-                        <WinningPatternVisualizer pattern={p} size="small" />
-                        <div>
-                            <h3 className="font-bold text-white">{WINNING_PATTERNS_CONFIG[p].name}</h3>
-                            <p className="text-sm text-gray-400">{WINNING_PATTERNS_CONFIG[p].description}</p>
-                        </div>
-                      </button>
-                    )) : <p className="text-gray-400 text-sm">{t('no_winning_patterns_enabled')}</p>}
-                </div>
-            </SetupCard>
-            
-            <SetupCard>
-                 <label className="flex items-center gap-3 text-lg sm:text-xl font-semibold text-white mb-2 font-inter"><PlayIcon className="w-6 h-6 text-amber-400" /> {t('game_modes')}</label>
-                <div>
-                    <p className="text-gray-400 text-sm mb-1 font-semibold">{t('calling_mode')}</p>
-                    <div className="flex items-center justify-center gap-2 bg-gray-700/50 rounded-lg p-1">
-                        <button onClick={() => onConfigChange((c:any) => ({...c, callingMode: 'AUTOMATIC'}))} disabled={isHosting} className={`w-full py-2 text-center rounded-md font-semibold transition-colors text-sm ${callingMode === 'AUTOMATIC' ? 'bg-amber-500 text-gray-900' : 'bg-transparent text-gray-300 hover:bg-gray-600/50'} ${isHosting ? 'cursor-not-allowed opacity-70' : ''}`}>
-                            {t('automatic')}
-                        </button>
-                        <button onClick={() => onConfigChange((c:any) => ({...c, callingMode: 'MANUAL'}))} disabled={isHosting} className={`w-full py-2 text-center rounded-md font-semibold transition-colors text-sm ${callingMode === 'MANUAL' ? 'bg-amber-500 text-gray-900' : 'bg-transparent text-gray-300 hover:bg-gray-600/50'} ${isHosting ? 'cursor-not-allowed opacity-70' : ''}`}>
-                            {t('manual')}
-                        </button>
+        <Panel className="p-5 sm:p-6">
+          <PanelHeader icon={<GamepadIcon />} title={t('win_condition')} description={t('win_condition_description')} />
+          <div className="mt-5 grid gap-3 sm:grid-cols-2 2xl:grid-cols-3">
+            {enabledPatterns === null ? (
+              <div className="col-span-full flex justify-center py-6 text-gray-500">
+                <Spinner className="size-6" />
+              </div>
+            ) : enabledPatterns.length === 0 ? (
+              <p className="col-span-full text-sm text-rose-300">{t('no_winning_patterns_enabled')}</p>
+            ) : (
+              WINNING_PATTERNS.filter((p) => enabledPatterns.includes(p)).map((p) => {
+                const active = pattern === p;
+                return (
+                  <button
+                    key={p}
+                    type="button"
+                    onClick={() => onConfigChange({ pattern: p })}
+                    aria-pressed={active}
+                    className={cx(
+                      'flex items-center gap-4 rounded-xl p-3 text-left ring-1 transition',
+                      active ? 'bg-amber-400/10 ring-2 ring-amber-400' : 'bg-white/[0.03] ring-white/10 hover:bg-white/[0.06] hover:ring-amber-400/40',
+                    )}
+                  >
+                    <WinningPatternVisualizer pattern={p} size="small" />
+                    <div className="min-w-0">
+                      <h3 className="font-semibold text-white">{t(PATTERN_TEXT[p].name)}</h3>
+                      <p className="text-sm text-gray-400">{t(PATTERN_TEXT[p].description)}</p>
                     </div>
-                </div>
-                
-                <div className="pt-2">
-                    <p className="text-gray-400 text-sm mb-1 font-semibold">{t('marking_mode')}</p>
-                    <div className="flex items-center justify-center gap-2 bg-gray-700/50 rounded-lg p-1">
-                        <button onClick={() => onConfigChange((c:any) => ({...c, markingMode: 'AUTOMATIC'}))} disabled={isHosting} className={`w-full py-2 text-center rounded-md font-semibold transition-colors text-sm ${markingMode === 'AUTOMATIC' ? 'bg-amber-500 text-gray-900' : 'bg-transparent text-gray-300 hover:bg-gray-600/50'} ${isHosting ? 'cursor-not-allowed opacity-70' : ''}`}>
-                            {t('automatic')}
-                        </button>
-                        <button onClick={() => onConfigChange((c:any) => ({...c, markingMode: 'MANUAL'}))} disabled={isHosting} className={`w-full py-2 text-center rounded-md font-semibold transition-colors text-sm ${markingMode === 'MANUAL' ? 'bg-amber-500 text-gray-900' : 'bg-transparent text-gray-300 hover:bg-gray-600/50'} ${isHosting ? 'cursor-not-allowed opacity-70' : ''}`}>
-                            {t('manual')}
-                        </button>
-                    </div>
-                </div>
-                
-                {callingMode === 'AUTOMATIC' && (
-                    <div className="pt-2">
-                        <p className="text-gray-400 text-sm mb-1 font-semibold">{t('calling_speed')}</p>
-                        <div className="flex items-center justify-center gap-2 bg-gray-700/50 rounded-lg p-1">
-                        {speedOptions.map(({label, value}) => (
-                            <button key={value} onClick={() => onConfigChange((c:any) => ({...c, speed: value}))} disabled={isHosting} className={`w-full py-2 text-center rounded-md font-semibold transition-colors text-sm ${speed === value ? 'bg-amber-500 text-gray-900' : 'bg-transparent text-gray-300 hover:bg-gray-600/50'} ${isHosting ? 'cursor-not-allowed opacity-70' : ''}`}>
-                            {label}
-                            </button>
-                        ))}
-                        </div>
-                    </div>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </Panel>
+
+        <Panel className="p-5 sm:p-6">
+          <PanelHeader icon={<PlayIcon />} title={t('game_modes')} description={t('game_modes_description')} />
+          <div className="mt-5 grid gap-5 md:grid-cols-2">
+            <div>
+              <FieldLabel>{t('calling_mode')}</FieldLabel>
+              <SegmentedControl
+                label={t_str('calling_mode')}
+                value={callingMode}
+                onChange={(v) => onConfigChange({ callingMode: v })}
+                options={[
+                  { value: 'AUTOMATIC', label: t('automatic') },
+                  { value: 'MANUAL', label: t('manual') },
+                ]}
+              />
+            </div>
+            <div>
+              <FieldLabel>{t('marking_mode')}</FieldLabel>
+              <SegmentedControl
+                label={t_str('marking_mode')}
+                value={markingMode}
+                onChange={(v) => onConfigChange({ markingMode: v })}
+                options={[
+                  { value: 'AUTOMATIC', label: t('automatic') },
+                  { value: 'MANUAL', label: t('manual') },
+                ]}
+              />
+            </div>
+            {callingMode === 'AUTOMATIC' && (
+              <div>
+                <FieldLabel>{t('calling_speed')}</FieldLabel>
+                <SegmentedControl label={t_str('calling_speed')} value={speed} onChange={(v) => onConfigChange({ speed: v })} options={speedOptions} />
+              </div>
+            )}
+            <div>
+              <FieldLabel>{t('voice_language')}</FieldLabel>
+              <SegmentedControl
+                label={t_str('voice_language')}
+                value={language}
+                onChange={(v) => onConfigChange({ language: v })}
+                options={[
+                  { value: 'en', label: t('english') },
+                  { value: 'am', label: t('amharic') },
+                ]}
+              />
+            </div>
+            <TextField
+              label={t('stake_per_card')}
+              type="number"
+              inputMode="numeric"
+              min={1}
+              max={10000}
+              value={stakeInput}
+              onChange={(e) => setStakeInput(e.target.value)}
+              onBlur={(e) => commitStake(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && commitStake(e.currentTarget.value)}
+              leading="$"
+              hint={t('stake_hint', { percent: Math.round(prizePercentage * 100) })}
+            />
+          </div>
+        </Panel>
+
+        <Panel className="p-5 sm:p-6">
+          <PanelHeader
+            icon={<StackIcon />}
+            title={
+              <>
+                {t('house_cards')} <span className="ml-1 text-sm font-medium text-gray-400">({t('selected_count', { count: selected.length })})</span>
+              </>
+            }
+            description={t('house_cards_description')}
+            actions={
+              <>
+                {selected.length > 0 && (
+                  <Button size="sm" variant="ghost" onClick={() => setSelected([])}>
+                    {t('clear')}
+                  </Button>
                 )}
-
-                <div className="pt-2">
-                    <label htmlFor="stake-input" className="text-gray-400 text-sm mb-1 font-semibold">{t('stake_per_card')}</label>
-                    <div className="relative">
-                      <span className="absolute inset-y-0 left-0 flex items-center pl-4 text-gray-400 text-lg">$</span>
-                      <input id="stake-input" type="number" value={stake === 0 ? '' : stake} onChange={handleStakeChange} onBlur={handleStakeBlur} min="1" disabled={isHosting} className={`w-full pl-8 pr-4 py-3 text-lg text-white bg-gray-700/50 border-2 border-gray-600/50 rounded-lg focus:ring-4 focus:ring-amber-500/50 focus:border-amber-500 transition-all duration-300 placeholder-gray-500 ${isHosting ? 'cursor-not-allowed opacity-70' : ''}`} placeholder={t_str('enter_amount')} />
-                    </div>
-                </div>
-                
-                <div className="pt-2">
-                    <p className="text-gray-400 text-sm mb-1 font-semibold">{t('voice_language')}</p>
-                     <div className="flex items-center justify-center gap-2 bg-gray-700/50 rounded-lg p-1">
-                        <button onClick={() => onConfigChange((c:any) => ({...c, language: 'en'}))} disabled={isHosting} className={`w-full py-2 text-center rounded-md font-semibold transition-colors text-sm ${language === 'en' ? 'bg-amber-500 text-gray-900' : 'bg-transparent text-gray-300 hover:bg-gray-600/50'} ${isHosting ? 'cursor-not-allowed opacity-70' : ''}`}>{t('english')}</button>
-                        <button onClick={() => onConfigChange((c:any) => ({...c, language: 'am'}))} disabled={isHosting} className={`w-full py-2 text-center rounded-md font-semibold transition-colors text-sm ${language === 'am' ? 'bg-amber-500 text-gray-900' : 'bg-transparent text-gray-300 hover:bg-gray-600/50'} ${isHosting ? 'cursor-not-allowed opacity-70' : ''}`}>{t('amharic')}</button>
-                    </div>
-                </div>
-            </SetupCard>
-        </div>
-        
-        {/* Lobby and Summary */}
-        <SetupCard className="md:col-span-1 lg:col-span-1">
-            <div className="space-y-4">
-                 <div>
-                    <label className="flex items-center gap-3 text-lg sm:text-xl font-semibold text-white mb-2 font-inter"><UsersIcon className="w-6 h-6 text-amber-400" /> {t('lobby')}</label>
-                    <div className="bg-gray-700/50 p-4 rounded-lg space-y-3">
-                        {isHosting && gameId ? (
-                            <>
-                                <div className='text-center'>
-                                    <p className="text-sm text-gray-400">{t('game_id_share')}</p>
-                                    <div className="inline-flex items-center justify-center gap-2 bg-gray-800 px-4 py-2 rounded-md">
-                                        <p className="text-2xl font-bold text-amber-300 font-roboto-mono tracking-widest">
-                                            {isGameIdVisible ? gameId : '****'}
-                                        </p>
-                                        <button
-                                            type="button"
-                                            onClick={() => setIsGameIdVisible(!isGameIdVisible)}
-                                            className="p-1 text-gray-400 hover:text-white rounded-full transition-colors"
-                                            title={isGameIdVisible ? t_str('hide_game_id') : t_str('show_game_id')}
-                                        >
-                                            {isGameIdVisible ? <EyeSlashIcon className="w-5 h-5" /> : <EyeIcon className="w-5 h-5" />}
-                                        </button>
-                                    </div>
-                                </div>
-                                <div className='space-y-2'>
-                                    <h4 className='font-semibold text-white'>{t('players')} ({remotePlayers.length})</h4>
-                                    <div className='max-h-48 overflow-y-auto pr-2 space-y-1'>
-                                        {remotePlayers.length > 0 ? remotePlayers.map(p => (
-                                            <div key={p.id} className="flex items-center gap-2 bg-gray-600/50 p-1.5 rounded-md">
-                                                <UsersIcon className="w-5 h-5 text-gray-400" />
-                                                <span className="text-sm font-medium text-white">{p.name}</span>
-                                            </div>
-                                        )) : <p className='text-sm text-gray-400 italic'>{t('waiting_for_players')}</p>}
-                                    </div>
-                                </div>
-                            </>
-                        ) : (
-                            <div className="text-center text-gray-400 p-4">{t('host_game_prompt')}</div>
-                        )}
-                    </div>
-                 </div>
-                <div>
-                    <label className="flex items-center gap-3 text-lg sm:text-xl font-semibold text-white mb-2 font-inter"><PrizeIcon className="w-6 h-6 text-amber-400" /> {t('game_summary')}</label>
-                    <div className="bg-green-600/10 border-2 border-green-500/20 p-4 rounded-lg text-center space-y-2">
-                        <div>
-                            <p className="text-sm text-gray-400">{t('total_cards')}</p>
-                            <p className="text-2xl font-bold text-white font-roboto-mono">{totalPlayers}</p>
-                        </div>
-                        <div>
-                            <p className="text-sm text-gray-400">{t('possible_prize')}</p>
-                            <p className="text-3xl font-bold text-green-400 font-roboto-mono">${prize.toFixed(2)}</p>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </SetupCard>
+                <Button size="sm" icon={<RefreshIcon />} onClick={regenerateCards}>
+                  {t('new_cards')}
+                </Button>
+              </>
+            }
+          />
+          <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
+            {cards.map((card, index) => (
+              <MiniCard
+                key={index}
+                card={card}
+                label={`${t_str('card')} #${index + 1}`}
+                selected={selected.includes(index)}
+                onSelect={() => toggleCard(index)}
+              />
+            ))}
+          </div>
+        </Panel>
       </div>
-      
-      {/* Card Selection */}
-      <div className="mt-8">
-        <div className="flex justify-between items-center">
-          <label className="text-xl font-semibold text-white font-inter">{t('cards')} ({selectedCardIndices.length} {t('selected')})</label>
-          <button onClick={() => setShowCardSelection(!showCardSelection)} className="flex items-center gap-1 px-3 py-1.5 text-sm font-semibold text-gray-300 bg-gray-700/80 rounded-lg hover:bg-gray-700 transition-colors" aria-expanded={showCardSelection} aria-controls="card-selection-grid">
-              {showCardSelection ? t('hide') : t('show')}
-              {showCardSelection ? <ChevronUpIcon className="w-4 h-4" /> : <ChevronDownIcon className="w-4 h-4" />}
-          </button>
-        </div>
-        {showCardSelection && (
-            <div id="card-selection-grid" className="mt-4 grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-8 xl:grid-cols-10 3xl:grid-cols-12 gap-2 md:gap-4 p-4 bg-gray-800/50 rounded-xl border border-gray-700/50 animate-fade-in-down">
-                {generatedCards.length > 0 ? generatedCards.map((card, index) => (
-                    <SelectableBingoCard 
-                        key={index} card={card} cardId={index}
-                        isSelected={selectedCardIndices.includes(index)}
-                        onClick={() => handleCardSelect(index)}
+
+      <aside className="min-w-0 space-y-6 xl:sticky xl:top-24 xl:self-start">
+        <Panel className="overflow-hidden">
+          <div className="p-5 sm:p-6">
+            <PanelHeader icon={<UsersIcon />} title={t('lobby')} />
+
+            {hosting !== 'open' || !gameId ? (
+              <div className="mt-5 space-y-4">
+                <p className="text-sm text-gray-400">{t('host_game_prompt')}</p>
+                <Button variant="primary" size="xl" className="w-full" loading={hosting === 'connecting'} onClick={onOpenLobby}>
+                  {hosting === 'connecting' ? t('opening_lobby') : t('host_game_and_create_lobby')}
+                </Button>
+              </div>
+            ) : (
+              <div className="mt-5 space-y-5">
+                <div className="rounded-xl bg-black/30 p-4 text-center ring-1 ring-white/10">
+                  <p className="text-xs font-semibold tracking-wider text-gray-400 uppercase">{t('game_id_share')}</p>
+                  <div className="mt-1 flex items-center justify-center gap-2">
+                    <span className="font-mono text-5xl font-bold tracking-[0.2em] text-amber-300 tabular-nums">
+                      {showGameId ? gameId : '••••'}
+                    </span>
+                    <IconButton
+                      size="sm"
+                      variant="ghost"
+                      label={showGameId ? t_str('hide_game_id') : t_str('show_game_id')}
+                      icon={showGameId ? <EyeSlashIcon /> : <EyeIcon />}
+                      onClick={() => setShowGameId(!showGameId)}
                     />
-                )) : <p className="col-span-full text-center text-gray-400">{t('generating_cards')}</p>}
-            </div>
-        )}
-      </div>
+                  </div>
+                  <div className="mt-3 flex gap-2">
+                    <input
+                      ref={linkInputRef}
+                      readOnly
+                      value={link}
+                      onFocus={(e) => e.currentTarget.select()}
+                      aria-label={t_str('join_link')}
+                      className="h-10 min-w-0 flex-1 rounded-lg bg-black/40 px-3 font-mono text-xs text-gray-300 ring-1 ring-white/10 focus:ring-amber-400 focus:outline-none"
+                    />
+                    <IconButton label={t_str('copy_link')} icon={<CopyIcon />} onClick={copyLink} />
+                    {typeof navigator.share === 'function' && <IconButton label={t_str('share_link')} icon={<ShareIcon />} onClick={shareLink} />}
+                  </div>
+                </div>
 
-      <div className="mt-10">
-        {isHosting ? (
-             <button onClick={handleStart} disabled={stake < 1 || enabledPatterns.length === 0 || totalPlayers < 2} className="w-full py-3 text-lg sm:text-xl font-bold text-gray-900 bg-green-500 rounded-lg hover:bg-green-600 focus:outline-none focus:ring-4 focus:ring-green-500/50 transition-all duration-300 disabled:bg-gray-600 disabled:text-gray-400 disabled:cursor-not-allowed">
-                {totalPlayers < 2 ? t('at_least_2_cards_required') : t('start_game_for_all', { count: totalPlayers })}
-            </button>
-        ) : (
-            <button onClick={onHostGame} disabled={stake < 1} className="w-full py-3 text-lg sm:text-xl font-bold text-gray-900 bg-blue-500 rounded-lg hover:bg-blue-600 focus:outline-none focus:ring-4 focus:ring-blue-500/50 transition-all duration-300 disabled:bg-gray-600 disabled:text-gray-400 disabled:cursor-not-allowed">
-                {t('host_game_and_create_lobby')}
-            </button>
-        )}
-      </div>
+                <div>
+                  <div className="mb-2 flex items-center justify-between">
+                    <h3 className="text-sm font-semibold text-white">
+                      {t('players')} <span className="text-gray-500">({players.length})</span>
+                    </h3>
+                    {players.length > 0 && (
+                      <span className="text-xs text-gray-400">{t('ready_count', { ready: readyPlayers, total: players.length })}</span>
+                    )}
+                  </div>
+                  {players.length === 0 ? (
+                    <EmptyState className="py-6" title={t('waiting_for_players')} description={t('waiting_for_players_hint')} />
+                  ) : (
+                    <ul className="max-h-64 space-y-1.5 overflow-y-auto pr-1">
+                      {players.map((p) => (
+                        <li key={p.id} className="flex items-center justify-between gap-2 rounded-lg bg-white/[0.04] px-3 py-2 animate-fade-in-up">
+                          <span className="truncate text-sm font-medium text-gray-100">{p.name}</span>
+                          {p.ready ? <Badge tone="green">{t('ready')}</Badge> : <Badge>{t('choosing_card')}</Badge>}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="space-y-4 border-t border-white/5 bg-black/20 p-5 sm:p-6">
+            <dl className="grid grid-cols-3 gap-2 text-center">
+              <div>
+                <dt className="text-xs text-gray-400">{t('total_cards')}</dt>
+                <dd className="font-mono text-xl font-bold text-white">{totalCards}</dd>
+              </div>
+              <div>
+                <dt className="text-xs text-gray-400">{t('total_stake')}</dt>
+                <dd className="font-mono text-xl font-bold text-white">{money(totalStake)}</dd>
+              </div>
+              <div>
+                <dt className="text-xs text-gray-400">{t('possible_prize')}</dt>
+                <dd className="font-mono text-xl font-bold text-emerald-400">{money(prize)}</dd>
+              </div>
+            </dl>
+            {hosting === 'open' && (
+              <>
+                <Button variant="success" size="xl" className="w-full" icon={<PlayIcon />} disabled={blockers.length > 0} onClick={handleStart}>
+                  {t('start_game_for_all', { count: totalCards })}
+                </Button>
+                {blockers.length > 0 && <p className="text-center text-sm text-gray-400">{blockers[0]}</p>}
+                <Button variant="ghost" size="sm" className="w-full" onClick={onCloseLobby}>
+                  {t('close_lobby')}
+                </Button>
+              </>
+            )}
+          </div>
+        </Panel>
+      </aside>
     </div>
   );
 };

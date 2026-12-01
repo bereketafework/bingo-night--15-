@@ -1,59 +1,58 @@
-
-import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import Peer, { DataConnection } from 'peerjs';
 import GameSetup from './GameSetup';
 import GameScreen from './GameScreen';
 import AuditScreen from './AuditScreen';
-import { GameSettings, User, Player, NetworkMessage, Language, WinningPattern, GameStatus, GameAuditLog } from '../types';
-import Peer, { DataConnection } from 'peerjs';
+import TopBar from './TopBar';
+import { useToast } from './Toast';
+import { AuditLogIcon } from './icons';
+import { Button, ConfirmDialog } from './ui';
+import {
+  GameAuditLog,
+  GameSettings,
+  GameStatus,
+  HostErrorCode,
+  LobbyConfig,
+  NetworkMessage,
+  Player,
+  PlayerSummary,
+  User,
+} from '../types';
 import { WINNING_PATTERNS } from '../constants';
-import { checkWin, speak, cancelSpeech, areCardsIdentical } from '../services/gameLogic';
-import { saveGameLog } from '../services/db';
+import { areCardsIdentical, cancelSpeech, checkWin, initialMarks, isValidCard, marksFromCalls, speak } from '../services/gameLogic';
+import { saveGameLog } from '../services/api';
+import { getPeerOptions, hostPeerId } from '../services/peer';
 import { useLanguage } from '../contexts/LanguageContext';
+import { usePersistentState, useRefState } from '../hooks';
 
-type ManagerScreen = 'setup' | 'game' | 'audit';
+type Screen = 'setup' | 'game' | 'history';
+export type HostingState = 'idle' | 'connecting' | 'open';
+
+const ALL_NUMBERS = Array.from({ length: 75 }, (_, i) => i + 1);
+const MAX_HOST_ATTEMPTS = 3;
+const MAX_NAME_LENGTH = 24;
+
+const summarize = (players: Player[]): PlayerSummary[] =>
+  players.filter((p) => !p.isHuman).map((p) => ({ id: p.id, name: p.name, ready: p.card.length === 5 }));
 
 interface ManagerViewProps {
-    manager: User;
-    onLogout: () => void;
+  manager: User;
+  onLogout: () => void;
 }
 
 const ManagerView: React.FC<ManagerViewProps> = ({ manager, onLogout }) => {
-  const [screen, setScreen] = useState<ManagerScreen>('setup');
-  const [gameSettings, setGameSettings] = useState<GameSettings | null>(null);
-  const [gameResetKey, setGameResetKey] = useState(0);
+  const { t, t_str } = useLanguage();
+  const toast = useToast();
 
-  // Multiplayer State
-  const [peer, setPeer] = useState<Peer | null>(null);
-  const [gameId, setGameId] = useState<string | null>(null);
-  const [isHosting, setIsHosting] = useState(false);
-  const connections = useRef<DataConnection[]>([]);
-  const bingoHandler = useRef<((playerId: string) => void) | null>(null);
+  const [screen, screenRef, setScreen] = useRefState<Screen>('setup');
+  const [setupKey, setSetupKey] = useState(0);
+  const [isMuted, setIsMuted] = usePersistentState('bingo_host_muted', false);
+  const mutedRef = useRef(isMuted);
+  mutedRef.current = isMuted;
+  const [confirmLogout, setConfirmLogout] = useState(false);
 
-  // Game State (lifted from GameScreen)
-  const [status, setStatus] = useState<GameStatus>(GameStatus.Waiting);
-  const [players, setPlayers] = useState<Player[]>([]);
-  const [calledNumbers, setCalledNumbers] = useState<number[]>([]);
-  const [currentNumber, setCurrentNumber] = useState<number | null>(null);
-  const [winner, setWinner] = useState<Player | null>(null);
-  const [isMuted, setIsMuted] = useState(false);
-  const [auditLog, setAuditLog] = useState<GameAuditLog | null>(null);
-
-  const statusRef = useRef(status);
-  const { t } = useLanguage();
-  useEffect(() => {
-    statusRef.current = status;
-  }, [status]);
-
-  const [lobbyConfig, setLobbyConfig] = useState<{
-    pattern: WinningPattern;
-    speed: number;
-    stake: number;
-    language: Language;
-    prize: number;
-    totalPlayers: number;
-    callingMode: 'AUTOMATIC' | 'MANUAL';
-    markingMode: 'AUTOMATIC' | 'MANUAL';
-  }>({
+  // --- Lobby state ---
+  const [lobbyConfig, lobbyConfigRef, setLobbyConfig] = useRefState<LobbyConfig>({
     pattern: WINNING_PATTERNS[0],
     speed: 3000,
     stake: 5,
@@ -63,495 +62,450 @@ const ManagerView: React.FC<ManagerViewProps> = ({ manager, onLogout }) => {
     callingMode: 'AUTOMATIC',
     markingMode: 'AUTOMATIC',
   });
+  const [hosting, setHosting] = useState<HostingState>('idle');
+  const [gameId, setGameId] = useState<string | null>(null);
+  const peerRef = useRef<Peer | null>(null);
+  const connections = useRef(new Map<string, DataConnection>());
 
-  const availableNumbers = useMemo(() => {
-    const all = Array.from({ length: 75 }, (_, i) => i + 1);
-    const calledSet = new Set(calledNumbers);
-    return all.filter(n => !calledSet.has(n));
-  }, [calledNumbers]);
+  // --- Game state (refs mirror state for PeerJS callbacks and timers) ---
+  const [players, playersRef, setPlayers] = useRefState<Player[]>([]);
+  const [status, statusRef, setStatus] = useRefState<GameStatus>(GameStatus.Waiting);
+  const [settings, settingsRef, setSettings] = useRefState<GameSettings | null>(null);
+  const [calledNumbers, calledRef, setCalledNumbers] = useRefState<number[]>([]);
+  const [winner, winnerRef, setWinner] = useRefState<Player | null>(null);
+  const [auditLog, setAuditLog] = useState<GameAuditLog | null>(null);
+  const auditBaseRef = useRef<GameAuditLog | null>(null);
+  const currentNumber = calledNumbers.length ? calledNumbers[calledNumbers.length - 1] : null;
 
-  const broadcast = useCallback((message: NetworkMessage) => {
-    connections.current.forEach(conn => conn.send(message));
-  }, []);
+  // --- Messaging ---
 
-  // Broadcast player list changes during a game
-  useEffect(() => {
-    if (screen === 'game') {
-        broadcast({ type: 'LOBBY_UPDATE', payload: { players } });
-    }
-  }, [players, screen, broadcast]);
+  const send = (peerId: string, message: NetworkMessage) => {
+    const conn = connections.current.get(peerId);
+    if (conn?.open) conn.send(message);
+  };
 
-  // Broadcast lobby config changes to players in the lobby
-  useEffect(() => {
-    if (isHosting && status === GameStatus.Waiting) {
-        broadcast({ type: 'CONFIG_UPDATE', payload: { settings: lobbyConfig } });
-    }
-  }, [lobbyConfig, isHosting, status, broadcast]);
-
-
-  useEffect(() => {
-    return () => { // Cleanup on component unmount
-      peer?.destroy();
-    };
-  }, [peer]);
-
-  const handleNewConnection = useCallback((conn: DataConnection) => {
-    const isLobbyOpen = status === GameStatus.Waiting;
-    if (!isLobbyOpen) {
-      console.log(`Rejecting connection from ${conn.peer} because game is not in WAITING state. Current state: ${status}`);
-      conn.on('open', () => { // Wait for connection to be open before sending a message and closing
-          conn.send({ type: 'ERROR', payload: { message: 'Game has already started or is over. Cannot join.' } });
-          setTimeout(() => conn.close(), 500); // Give time for message to be sent
-      });
-      return;
-    }
-
-    connections.current.push(conn);
-    console.log(`New connection from ${conn.peer}`);
-
-    conn.on('data', (data: any) => {
-      const message = data as NetworkMessage;
-      switch (message.type) {
-        case 'PLAYER_JOIN_REQUEST': {
-          const newPlayer: Player = {
-            id: conn.peer,
-            name: message.payload.name,
-            card: [], isHuman: false, isVisible: true, isWinner: false,
-            markedCells: Array(5).fill(0).map(() => Array(5).fill(false)),
-            winningCells: [],
-          };
-          setPlayers(prev => [...prev, newPlayer]);
-          
-          const lobbyState = {
-            players: [...players, newPlayer].map(p => ({id: p.id, name: p.name})),
-            settings: lobbyConfig
-          };
-
-          conn.send({ type: 'WELCOME_PLAYER', payload: lobbyState });
-          broadcast({ type: 'LOBBY_UPDATE', payload: { players: lobbyState.players } });
-          break;
-        }
-        case 'CARD_SELECTION': {
-            const newCard = message.payload.card;
-            const isDuplicate = players.some(p => 
-                p.id !== conn.peer && 
-                p.card && p.card.length > 0 &&
-                areCardsIdentical(p.card, newCard)
-            );
-
-            if (isDuplicate) {
-                conn.send({
-                    type: 'CARD_REJECTED_DUPLICATE',
-                    payload: { message: 'This card is already in use. Please select or create a different one.' }
-                });
-            } else {
-                setPlayers(prev => prev.map(p => 
-                    p.id === conn.peer 
-                    ? { ...p, card: newCard, markedCells: message.payload.markedCells } 
-                    : p
-                ));
-                conn.send({ type: 'CARD_ACCEPTED', payload: {} });
-            }
-            break;
-        }
-        case 'BINGO': {
-          if (bingoHandler.current) {
-            bingoHandler.current(conn.peer);
-          }
-          break;
-        }
-      }
-    });
-
-    conn.on('close', () => {
-      console.log(`Connection closed from ${conn.peer}`);
-      connections.current = connections.current.filter(c => c.peer !== conn.peer);
-      
-      const latestStatus = statusRef.current;
-      if (latestStatus === GameStatus.Running || latestStatus === GameStatus.Paused) {
-        // In-game: Mark player as disconnected
-        setPlayers(prev => prev.map(p => p.id === conn.peer ? { ...p, disconnected: true } : p));
-      } else {
-        // In lobby: Remove player
-        const remainingPlayers = players.filter(p => p.id !== conn.peer);
-        setPlayers(remainingPlayers);
-        broadcast({ type: 'LOBBY_UPDATE', payload: { players: remainingPlayers.map(p => ({id: p.id, name: p.name})) } });
-      }
-    });
-  }, [players, lobbyConfig, broadcast, status]);
-
-  const handleHostGame = () => {
-    const newGameId = Math.floor(1000 + Math.random() * 9000).toString();
-    const serverPeerId = `bingo-game-${newGameId}`;
-    const newPeer = new Peer(serverPeerId, {
-        host: '0.peerjs.com',
-        port: 443,
-        secure: true,
-        debug: 2,
-        config: {
-            'iceServers': [
-                { urls: 'stun:stun.l.google.com:19302' },
-                { urls: 'stun:stun1.l.google.com:19302' },
-                // Adding a TURN server as a fallback for difficult NATs
-                { 
-                    urls: "turn:openrelay.metered.ca:80", 
-                    username: "openrelayproject", 
-                    credential: "openrelayproject" 
-                },
-                { 
-                    urls: "turn:openrelay.metered.ca:443", 
-                    username: "openrelayproject", 
-                    credential: "openrelayproject" 
-                },
-            ]
-        }
-    });
-    setPeer(newPeer);
-    
-    newPeer.on('open', (id) => {
-      console.log('PeerJS host is open. ID:', id);
-      setGameId(newGameId);
-      setIsHosting(true);
-    });
-
-    newPeer.on('connection', handleNewConnection);
-
-    newPeer.on('error', (err: any) => {
-      console.error("PeerJS error:", err);
-      if (err.type === 'unavailable-id') {
-         alert(`Game ID ${newGameId} is already in use. Please try hosting again.`);
-      } else {
-         alert(`An error occurred with the connection: ${err.message}. Please refresh and try again.`);
-      }
-      setIsHosting(false);
+  const broadcast = (message: NetworkMessage) => {
+    connections.current.forEach((conn) => {
+      if (conn.open) conn.send(message);
     });
   };
 
-  // --- Game Logic functions (lifted from GameScreen) ---
+  const broadcastLobby = (list: Player[]) => broadcast({ type: 'LOBBY_UPDATE', payload: { players: summarize(list) } });
 
-  const setWinnerAndEndGame = useCallback(async (winningPlayer: Player, winningCells: [number, number][]) => {
-      if (winner) return; // Prevent multiple winners
-      
-      setStatus(GameStatus.Over);
-      
-      const calledNumbersSet = new Set(calledNumbers);
-  
-      // Create the authoritative final state for all players based on all called numbers.
-      // This ensures the audit log and UI are correct, regardless of mode.
-      const finalPlayersState = players.map(p => {
-          if (p.disconnected) return p;
-  
-          const finalMarkedCells = Array.from({ length: 5 }, () => Array(5).fill(false));
-          p.card.forEach((row, rIdx) => {
-              row.forEach((cell, cIdx) => {
-                  if (cell === 'FREE' || (typeof cell === 'number' && calledNumbersSet.has(cell))) {
-                      finalMarkedCells[rIdx][cIdx] = true;
-                  }
-              });
-          });
-  
-          if (p.id === winningPlayer.id) {
-              return { ...p, markedCells: finalMarkedCells, isWinner: true, winningCells };
-          }
-          return { ...p, markedCells: finalMarkedCells };
-      });
-  
-      const finalWinner = finalPlayersState.find(p => p.id === winningPlayer.id)!;
-      
-      setPlayers(finalPlayersState);
-      setWinner(finalWinner);
-      
-      const currentAuditLog = auditLog;
-      if (currentAuditLog && gameSettings) {
-        const finalLog: GameAuditLog = {
-          ...currentAuditLog,
-          players: finalPlayersState.map(p => ({
-            name: p.name,
-            card: p.card,
-            finalMarkedCells: p.markedCells,
-          })),
-          winner: {
-              name: finalWinner.name,
-              winningCard: finalWinner.card,
-              winningCells: finalWinner.winningCells,
-              winningNumber: currentNumber!
-          }
-        };
-        setAuditLog(finalLog); // Update UI state
-        await saveGameLog(finalLog); // Save to backend
-        broadcast({ type: 'WINNER_ANNOUNCED', payload: { winner: finalWinner, prize: gameSettings.prize, auditLog: finalLog } });
-      }
-  }, [winner, players, gameSettings, currentNumber, broadcast, auditLog, calledNumbers]);
+  /** Tells a player why, then closes their connection. */
+  const dropPlayer = (peerId: string, code: HostErrorCode) => {
+    const conn = connections.current.get(peerId);
+    connections.current.delete(peerId);
+    if (!conn) return;
+    if (conn.open) conn.send({ type: 'ERROR', payload: { code } });
+    setTimeout(() => conn.close(), 500);
+  };
 
+  // The lobby stays open while the host browses game history; only a running game closes it.
+  const lobbyIsOpen = () => screenRef.current !== 'game' && statusRef.current === GameStatus.Waiting;
 
-  const callNextNumber = useCallback(async () => {
-      if(availableNumbers.length === 0 || winner) {
-          setStatus(GameStatus.Over);
-          return;
-      }
-      const randomIndex = Math.floor(Math.random() * availableNumbers.length);
-      const nextNumber = availableNumbers[randomIndex];
-      
-      setCurrentNumber(nextNumber);
-      const newCalledNumbers = [...calledNumbers, nextNumber];
-      setCalledNumbers(newCalledNumbers);
-      setAuditLog(prev => prev ? {...prev, calledNumbersSequence: [...prev.calledNumbersSequence, nextNumber]} : null);
-
-      broadcast({ type: 'NUMBER_CALL', payload: { number: nextNumber, calledNumbers: newCalledNumbers }});
-
-      if (!isMuted && gameSettings) {
-        await speak(nextNumber, gameSettings.language);
-      }
-      
-      if (gameSettings?.markingMode === 'AUTOMATIC') {
-          const updatedPlayers = players.map(player => {
-              if (player.disconnected) return player;
-  
-              const newMarked = player.markedCells.map(r => [...r]);
-              let changed = false;
-              player.card.forEach((row, rIdx) => {
-                  row.forEach((cell, cIdx) => {
-                      if (cell === nextNumber && !newMarked[rIdx][cIdx]) {
-                          newMarked[rIdx][cIdx] = true;
-                          changed = true;
-                      }
-                  });
-              });
-              return changed ? { ...player, markedCells: newMarked } : player;
-          });
-          setPlayers(updatedPlayers);
-  
-          // Host-side win checking after number call in AUTOMATIC marking mode only.
-          for (const player of updatedPlayers) {
-              if (player.disconnected) continue;
-              const { win, winningCells } = checkWin(player.markedCells, gameSettings!.pattern);
-              if (win) {
-                  setWinnerAndEndGame(player, winningCells);
-                  break; 
-              }
-          }
-      }
-  }, [availableNumbers, isMuted, gameSettings, broadcast, calledNumbers, players, winner, setWinnerAndEndGame]);
-  
-  const callNextNumberRef = useRef(callNextNumber);
-  callNextNumberRef.current = callNextNumber;
-
-  // Game Loop
-  useEffect(() => {
-    if (status !== GameStatus.Running) {
-        cancelSpeech();
+  const onConnection = (conn: DataConnection) => {
+    conn.on('open', () => {
+      if (!lobbyIsOpen()) {
+        conn.send({ type: 'ERROR', payload: { code: 'GAME_STARTED' } });
+        setTimeout(() => conn.close(), 500);
         return;
-    };
-    if (!gameSettings || gameSettings.callingMode !== 'AUTOMATIC') return;
-    const gameInterval = setInterval(() => callNextNumberRef.current(), gameSettings.speed);
-    return () => clearInterval(gameInterval);
-  }, [status, gameSettings]);
-  
-  // Setup Bingo call listener
-  useEffect(() => {
-    bingoHandler.current = (playerId: string) => {
-        if (winner) return; // Game already won
-        const bingoingPlayer = players.find(p => p.id === playerId);
-        if (bingoingPlayer && gameSettings) {
-            
-            let winResult: { win: boolean; winningCells: [number, number][] };
-            
-            if (gameSettings.markingMode === 'MANUAL') {
-                // On-demand validation for manual mode: check card against all called numbers.
-                const calledNumbersSet = new Set(calledNumbers);
-                const tempMarkedCells = Array.from({ length: 5 }, () => Array(5).fill(false));
-                
-                bingoingPlayer.card.forEach((row, rIdx) => {
-                    row.forEach((cell, cIdx) => {
-                        if (cell === 'FREE' || (typeof cell === 'number' && calledNumbersSet.has(cell))) {
-                            tempMarkedCells[rIdx][cIdx] = true;
-                        }
-                    });
-                });
-                winResult = checkWin(tempMarkedCells, gameSettings.pattern);
-  
-            } else { // Automatic mode
-                // Use host-maintained marks for automatic mode.
-                winResult = checkWin(bingoingPlayer.markedCells, gameSettings.pattern);
-            }
-  
-            if (winResult.win) {
-                setWinnerAndEndGame(bingoingPlayer, winResult.winningCells);
-            }
-        }
-    };
-  }, [winner, players, gameSettings, setWinnerAndEndGame, calledNumbers]);
-
-
-  const handleGameStart = (settings: GameSettings, finalRemotePlayers: Player[]) => {
-    const managerCards: Player[] = settings.selectedCards.map((sc, i) => ({
-      id: sc.id, name: `${manager.name}'s ${t('card')} #${i + 1}`, isHuman: true, card: sc.card,
-      isVisible: true, isWinner: false, markedCells: Array(5).fill(0).map(() => Array(5).fill(false)),
-      winningCells: []
-    }));
-    
-    const allInitialPlayers = [...managerCards, ...finalRemotePlayers];
-    allInitialPlayers.forEach(p => p.markedCells[2][2] = true); // Mark free spaces
-
-    const finalSettings = { ...settings, totalPlayers: allInitialPlayers.length };
-    setGameSettings(finalSettings);
-    setPlayers(allInitialPlayers);
-    setStatus(GameStatus.Waiting);
-    setCalledNumbers([]);
-    setCurrentNumber(null);
-    setWinner(null);
-
-    setAuditLog({
-        gameId: `BINGO-${Date.now()}`, startTime: new Date().toISOString(),
-        managerId: manager.id, managerName: manager.name,
-        settings: {
-            pattern: finalSettings.pattern, stake: finalSettings.stake, prize: finalSettings.prize,
-            numberOfPlayers: allInitialPlayers.length, language: finalSettings.language,
-        },
-        players: allInitialPlayers.map(p => ({ name: p.name, card: p.card, finalMarkedCells: p.markedCells })),
-        calledNumbersSequence: [], winner: null
+      }
+      connections.current.set(conn.peer, conn);
     });
-    
-    broadcast({ type: 'GAME_START', payload: { settings: finalSettings, players: allInitialPlayers } });
+    conn.on('data', (data) => handlers.current.onMessage(conn.peer, data as NetworkMessage));
+    conn.on('close', () => handlers.current.onClose(conn.peer));
+    conn.on('error', (err) => console.error(`Connection error with ${conn.peer}:`, err));
+  };
+
+  const onMessage = (peerId: string, message: NetworkMessage) => {
+    if (!connections.current.has(peerId)) return;
+    switch (message.type) {
+      case 'PLAYER_JOIN_REQUEST': {
+        if (!lobbyIsOpen()) return dropPlayer(peerId, 'GAME_STARTED');
+        const name = String(message.payload?.name ?? '').trim().slice(0, MAX_NAME_LENGTH) || 'Player';
+        const newPlayer: Player = {
+          id: peerId,
+          name,
+          card: [],
+          isHuman: false,
+          isVisible: true,
+          isWinner: false,
+          markedCells: initialMarks(),
+          winningCells: [],
+        };
+        const list = setPlayers((prev) => [...prev.filter((p) => p.id !== peerId), newPlayer]);
+        send(peerId, { type: 'WELCOME_PLAYER', payload: { players: summarize(list), settings: lobbyConfigRef.current } });
+        broadcastLobby(list);
+        break;
+      }
+      case 'CARD_SELECTION': {
+        if (!lobbyIsOpen()) return;
+        const card = message.payload?.card;
+        if (!isValidCard(card)) {
+          send(peerId, { type: 'CARD_REJECTED_DUPLICATE', payload: { reason: 'invalid' } });
+          return;
+        }
+        const taken = playersRef.current.some((p) => p.id !== peerId && p.card.length === 5 && areCardsIdentical(p.card, card));
+        if (taken) {
+          send(peerId, { type: 'CARD_REJECTED_DUPLICATE', payload: { reason: 'duplicate' } });
+          return;
+        }
+        const list = setPlayers((prev) => prev.map((p) => (p.id === peerId ? { ...p, card, markedCells: initialMarks() } : p)));
+        send(peerId, { type: 'CARD_ACCEPTED', payload: {} });
+        broadcastLobby(list);
+        break;
+      }
+      case 'BINGO': {
+        if (statusRef.current !== GameStatus.Running && statusRef.current !== GameStatus.Paused) return;
+        if (!declareWinner(peerId)) send(peerId, { type: 'BINGO_REJECTED', payload: {} });
+        break;
+      }
+    }
+  };
+
+  const onClose = (peerId: string) => {
+    connections.current.delete(peerId);
+    if (screenRef.current === 'game') {
+      setPlayers((prev) => prev.map((p) => (p.id === peerId ? { ...p, disconnected: true } : p)));
+    } else {
+      broadcastLobby(setPlayers((prev) => prev.filter((p) => p.id !== peerId)));
+    }
+  };
+
+  // --- Hosting ---
+
+  const openLobby = async (attempt = 1) => {
+    setHosting('connecting');
+    const id = String(Math.floor(1000 + Math.random() * 9000));
+    const peer = new Peer(hostPeerId(id), await getPeerOptions());
+    peerRef.current = peer;
+
+    peer.on('open', () => {
+      if (peerRef.current !== peer) return;
+      setGameId(id);
+      setHosting('open');
+    });
+    peer.on('connection', (conn) => handlers.current.onConnection(conn));
+    peer.on('disconnected', () => {
+      // Lost the signalling server; existing player connections keep working.
+      if (peerRef.current === peer && !peer.destroyed) peer.reconnect();
+    });
+    peer.on('error', (err: any) => {
+      if (peerRef.current !== peer) return;
+      if (err.type === 'unavailable-id' && attempt < MAX_HOST_ATTEMPTS) {
+        peer.destroy();
+        handlers.current.openLobby(attempt + 1);
+        return;
+      }
+      if (!peer.open) {
+        peer.destroy();
+        peerRef.current = null;
+        setHosting('idle');
+        setGameId(null);
+      }
+      toast.error(t_str('error_hosting_failed', { message: err.message ?? err.type }));
+    });
+  };
+
+  const closeLobby = () => {
+    broadcast({ type: 'ERROR', payload: { code: 'LOBBY_CLOSED' } });
+    const peer = peerRef.current;
+    peerRef.current = null;
+    connections.current.clear();
+    setTimeout(() => peer?.destroy(), 300); // let the goodbye message flush
+    setHosting('idle');
+    setGameId(null);
+    setPlayers([]);
+  };
+
+  // Keep players in the lobby up to date with the host's settings.
+  useEffect(() => {
+    if (hosting === 'open' && screen === 'setup') {
+      broadcast({ type: 'CONFIG_UPDATE', payload: { settings: lobbyConfig } });
+    }
+  }, [lobbyConfig, hosting, screen]);
+
+  useEffect(() => {
+    // Tell players the lobby is gone when the host closes or reloads the tab.
+    const onPageHide = () => {
+      connections.current.forEach((conn) => conn.open && conn.send({ type: 'ERROR', payload: { code: 'LOBBY_CLOSED' } }));
+      peerRef.current?.destroy();
+    };
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      window.removeEventListener('pagehide', onPageHide);
+      peerRef.current?.destroy();
+      cancelSpeech();
+    };
+  }, []);
+
+  // --- Game flow ---
+
+  const startGame = (gameSettings: GameSettings) => {
+    // Players still choosing a card cannot play this round.
+    playersRef.current.filter((p) => p.card.length !== 5).forEach((p) => dropPlayer(p.id, 'NO_CARD'));
+    const remote = playersRef.current.filter((p) => p.card.length === 5 && connections.current.has(p.id));
+
+    const ownCards: Player[] = gameSettings.selectedCards.map((sc, i) => ({
+      id: sc.id,
+      name: t_str('manager_card_name', { name: manager.name, number: i + 1 }),
+      isHuman: true,
+      card: sc.card,
+      isVisible: true,
+      isWinner: false,
+      markedCells: initialMarks(),
+      winningCells: [],
+    }));
+    const all: Player[] = [
+      ...ownCards,
+      ...remote.map((p) => ({ ...p, markedCells: initialMarks(), isWinner: false, winningCells: [], disconnected: false })),
+    ];
+
+    const finalSettings: GameSettings = { ...gameSettings, totalPlayers: all.length };
+    setSettings(finalSettings);
+    setPlayers(all);
+    setCalledNumbers([]);
+    setWinner(null);
+    setAuditLog(null);
+    setStatus(GameStatus.Waiting);
+    auditBaseRef.current = {
+      gameId: `BINGO-${Date.now()}`,
+      startTime: new Date().toISOString(),
+      managerId: manager.id,
+      managerName: manager.name,
+      settings: {
+        pattern: finalSettings.pattern,
+        stake: finalSettings.stake,
+        prize: finalSettings.prize,
+        numberOfPlayers: all.length,
+        language: finalSettings.language,
+      },
+      players: [],
+      calledNumbersSequence: [],
+      winner: null,
+    };
+
+    const { selectedCards: _ownCards, ...shared } = finalSettings;
+    remote.forEach((p) => send(p.id, { type: 'GAME_START', payload: { settings: shared, card: p.card, playerCount: all.length } }));
     setScreen('game');
   };
 
-  const handlePlayAgain = () => {
-    peer?.destroy();
-    setPeer(null);
-    setGameId(null);
-    setIsHosting(false);
-    connections.current = [];
-    setPlayers([]);
-    setGameSettings(null);
-    setGameResetKey(prevKey => prevKey + 1);
-    setStatus(GameStatus.Waiting);
-    setScreen('setup');
-    setCalledNumbers([]);
-  };
+  const callNextNumber = () => {
+    const s = settingsRef.current;
+    if (!s || winnerRef.current || statusRef.current !== GameStatus.Running) return;
 
-  const handleGameAction = () => {
-    if (status === GameStatus.Over) {
-        handlePlayAgain();
-        return;
+    const calledSet = new Set(calledRef.current);
+    const available = ALL_NUMBERS.filter((n) => !calledSet.has(n));
+    if (available.length === 0) {
+      setStatus(GameStatus.Over);
+      broadcast({ type: 'GAME_ENDED', payload: { reason: 'NO_NUMBERS' } });
+      toast.info(t_str('all_numbers_called'));
+      return;
     }
 
-    if (gameSettings?.callingMode === 'MANUAL') {
-        if (status === GameStatus.Waiting || status === GameStatus.Paused) {
-            setStatus(GameStatus.Running);
-            if (calledNumbers.length === 0) {
-                return;
-            }
-        }
-        callNextNumber();
-    } else { // Automatic mode
-        if (status === GameStatus.Running) {
-            setStatus(GameStatus.Paused);
-        } else if (status === GameStatus.Waiting || status === GameStatus.Paused) {
-            setStatus(GameStatus.Running);
-        }
+    const next = available[Math.floor(Math.random() * available.length)];
+    const called = setCalledNumbers([...calledRef.current, next]);
+    broadcast({ type: 'NUMBER_CALL', payload: { number: next, calledNumbers: called } });
+    // Speech runs in the background so it can never hold up marking or win checks.
+    if (!mutedRef.current) void speak(next, s.language);
+
+    if (s.markingMode === 'AUTOMATIC') {
+      const updated = setPlayers((prev) =>
+        prev.map((p) =>
+          p.disconnected || !p.card.some((row) => row.includes(next)) ? p : { ...p, markedCells: marksFromCalls(p.card, called) },
+        ),
+      );
+      const first = updated.find((p) => !p.disconnected && checkWin(p.markedCells, s.pattern).win);
+      if (first) declareWinner(first.id);
     }
   };
 
-  const handleToggleMark = (playerId: string, row: number, col: number) => {
-    const player = players.find(p => p.id === playerId);
-    if (!player || !player.isHuman || status !== GameStatus.Running || winner) return;
-    if (gameSettings?.markingMode !== 'MANUAL') return;
+  /** Validates a claim against the called numbers; on success ends the game. */
+  const declareWinner = (playerId: string): boolean => {
+    const s = settingsRef.current;
+    if (!s || winnerRef.current || statusRef.current === GameStatus.Over) return false;
+    const called = calledRef.current;
+    const claimant = playersRef.current.find((p) => p.id === playerId);
+    if (!claimant || claimant.disconnected) return false;
 
-    const cellValue = player.card[row][col];
-    const calledSet = new Set(calledNumbers);
-    if (typeof cellValue === 'number' && calledSet.has(cellValue)) {
-      setPlayers(prevPlayers => prevPlayers.map(p => {
-        if (p.id === playerId) {
-            const newMarked = p.markedCells.map(r => [...r]);
-            newMarked[row][col] = !newMarked[row][col];
-            return { ...p, markedCells: newMarked };
-        }
-        return p;
-      }));
-    }
-  };
+    const { win, winningCells } = checkWin(marksFromCalls(claimant.card, called), s.pattern);
+    if (!win) return false;
 
-  const handleManagerBingoCheck = useCallback(() => {
-    if (winner || !gameSettings || gameSettings.markingMode !== 'MANUAL') return;
-
-    const managerPlayers = players.filter(p => p.isHuman && !p.disconnected);
-    const calledNumbersSet = new Set(calledNumbers);
-
-    for (const player of managerPlayers) {
-        const tempMarkedCells = Array.from({ length: 5 }, () => Array(5).fill(false));
-        player.card.forEach((row, rIdx) => {
-            row.forEach((cell, cIdx) => {
-                if (cell === 'FREE' || (typeof cell === 'number' && calledNumbersSet.has(cell))) {
-                    tempMarkedCells[rIdx][cIdx] = true;
-                }
-            });
-        });
-        
-        const winResult = checkWin(tempMarkedCells, gameSettings.pattern);
-
-        if (winResult.win) {
-            setWinnerAndEndGame(player, winResult.winningCells);
-            break; 
-        }
-    }
-  }, [players, calledNumbers, gameSettings, winner, setWinnerAndEndGame]);
-
-
-  const handleToggleCardVisibility = (playerId: string) => {
-    setPlayers(prevPlayers =>
-        prevPlayers.map(p =>
-            p.id === playerId ? { ...p, isVisible: !p.isVisible } : p
-        )
+    // Final marks are computed from the called numbers so the audit log is authoritative.
+    const finalPlayers = setPlayers((prev) =>
+      prev.map((p) => {
+        const markedCells = marksFromCalls(p.card, called);
+        return p.id === playerId ? { ...p, markedCells, isWinner: true, winningCells } : { ...p, markedCells };
+      }),
     );
+    const winnerPlayer = finalPlayers.find((p) => p.id === playerId)!;
+    setWinner(winnerPlayer);
+    setStatus(GameStatus.Over);
+
+    const log: GameAuditLog = {
+      ...auditBaseRef.current!,
+      players: finalPlayers.map((p) => ({ name: p.name, card: p.card, finalMarkedCells: p.markedCells })),
+      calledNumbersSequence: called,
+      winner: {
+        name: winnerPlayer.name,
+        winningCard: winnerPlayer.card,
+        winningCells,
+        winningNumber: called[called.length - 1],
+      },
+    };
+    setAuditLog(log);
+    broadcast({ type: 'WINNER_ANNOUNCED', payload: { winner: winnerPlayer, prize: s.prize, auditLog: log } });
+    saveGameLog(log).catch((err) => toast.error(t_str('error_saving_game_log', { message: err.message })));
+    return true;
   };
 
-  const handleViewAudit = () => setScreen('audit');
-  const handleBackToSetup = () => setScreen('setup');
+  const primaryAction = () => {
+    const s = settingsRef.current;
+    const current = statusRef.current;
+    if (!s || current === GameStatus.Over) return;
+    if (s.callingMode === 'MANUAL') {
+      if (current !== GameStatus.Running) setStatus(GameStatus.Running);
+      callNextNumber();
+    } else {
+      setStatus(current === GameStatus.Running ? GameStatus.Paused : GameStatus.Running);
+    }
+  };
 
-  switch (screen) {
-    case 'setup':
-      return <GameSetup 
-                key={gameResetKey} 
-                onStartGame={handleGameStart} 
-                manager={manager} 
-                onLogout={onLogout} 
-                onViewAudit={handleViewAudit} 
-                isHosting={isHosting}
-                onHostGame={handleHostGame}
-                gameId={gameId}
-                remotePlayers={players}
-                lobbyConfig={lobbyConfig}
-                onConfigChange={setLobbyConfig}
-              />;
-    case 'game':
-      if (gameSettings) {
-        return <GameScreen 
-                  settings={gameSettings}
-                  players={players}
-                  manager={manager} 
-                  onPlayAgain={handlePlayAgain}
-                  status={status}
-                  winner={winner}
-                  auditLog={auditLog}
-                  calledNumbers={calledNumbers}
-                  currentNumber={currentNumber}
-                  isMuted={isMuted}
-                  onGameAction={handleGameAction}
-                  onToggleMute={() => setIsMuted(p => !p)}
-                  onToggleCardVisibility={handleToggleCardVisibility}
-                  onToggleMark={handleToggleMark}
-                  onManagerBingoCheck={handleManagerBingoCheck}
-                  isManualMarking={gameSettings.markingMode === 'MANUAL'}
-                />;
-      }
-      setScreen('setup'); // Fallback
-      return null; 
-    case 'audit':
-      return <AuditScreen onBack={handleBackToSetup} />;
-    default:
-      return <GameSetup key={gameResetKey} onStartGame={handleGameStart} manager={manager} onLogout={onLogout} onViewAudit={handleViewAudit} isHosting={isHosting} onHostGame={handleHostGame} gameId={gameId} remotePlayers={players} lobbyConfig={lobbyConfig} onConfigChange={setLobbyConfig} />;
-  }
+  /** Back to the lobby for another round, keeping connected players. */
+  const newRound = (reason?: 'HOST_ENDED') => {
+    cancelSpeech();
+    const lobbyPlayers = setPlayers((prev) =>
+      prev
+        .filter((p) => !p.isHuman && !p.disconnected && connections.current.has(p.id))
+        .map((p) => ({ ...p, card: [], markedCells: initialMarks(), isWinner: false, winningCells: [] })),
+    );
+    setStatus(GameStatus.Waiting);
+    setSettings(null);
+    setCalledNumbers([]);
+    setWinner(null);
+    setAuditLog(null);
+    setSetupKey((k) => k + 1);
+    setScreen('setup');
+    broadcast({ type: 'NEW_ROUND', payload: { settings: lobbyConfigRef.current, players: summarize(lobbyPlayers), reason } });
+  };
+
+  const checkManagerBingo = () => {
+    const ownCards = playersRef.current.filter((p) => p.isHuman);
+    if (!ownCards.some((p) => declareWinner(p.id))) toast.info(t_str('no_bingo_yet'));
+  };
+
+  const toggleMark = useCallback((playerId: string, row: number, col: number) => {
+    const s = settingsRef.current;
+    const current = statusRef.current;
+    if (!s || s.markingMode !== 'MANUAL' || winnerRef.current) return;
+    if (current !== GameStatus.Running && current !== GameStatus.Paused) return;
+    setPlayers((prev) =>
+      prev.map((p) => {
+        if (p.id !== playerId || !p.isHuman) return p;
+        const cell = p.card[row][col];
+        if (typeof cell !== 'number' || !calledRef.current.includes(cell)) return p;
+        const markedCells = p.markedCells.map((r) => [...r]);
+        markedCells[row][col] = !markedCells[row][col];
+        return { ...p, markedCells };
+      }),
+    );
+  }, []);
+
+  const toggleCardVisibility = useCallback((playerId: string) => {
+    setPlayers((prev) => prev.map((p) => (p.id === playerId ? { ...p, isVisible: !p.isVisible } : p)));
+  }, []);
+
+  // Handlers registered once with PeerJS/timers always call the latest versions.
+  const handlers = useRef({ onConnection, onMessage, onClose, openLobby, callNextNumber });
+  handlers.current = { onConnection, onMessage, onClose, openLobby, callNextNumber };
+
+  // Automatic calling loop.
+  useEffect(() => {
+    if (status !== GameStatus.Running || settings?.callingMode !== 'AUTOMATIC') {
+      if (status !== GameStatus.Running) cancelSpeech();
+      return;
+    }
+    let timer: number;
+    const tick = () => {
+      handlers.current.callNextNumber();
+      timer = window.setTimeout(tick, settings.speed);
+    };
+    timer = window.setTimeout(tick, calledRef.current.length === 0 ? 800 : settings.speed);
+    return () => clearTimeout(timer);
+  }, [status, settings]);
+
+  const requestLogout = () => {
+    if (hosting !== 'idle') setConfirmLogout(true);
+    else onLogout();
+  };
+
+  return (
+    <div className="min-h-dvh">
+      <TopBar
+        user={manager}
+        onLogout={requestLogout}
+        actions={
+          screen === 'setup' && (
+            <Button size="sm" variant="ghost" icon={<AuditLogIcon />} onClick={() => setScreen('history')}>
+              <span className="hidden sm:inline">{t('game_history')}</span>
+            </Button>
+          )
+        }
+      />
+      <main className="mx-auto max-w-[110rem] px-4 py-6 sm:px-6 lg:py-8">
+        {screen === 'history' ? (
+          <AuditScreen onBack={() => setScreen('setup')} />
+        ) : screen === 'game' && settings ? (
+          <GameScreen
+            gameId={gameId}
+            settings={settings}
+            players={players}
+            status={status}
+            winner={winner}
+            auditLog={auditLog}
+            calledNumbers={calledNumbers}
+            currentNumber={currentNumber}
+            isMuted={isMuted}
+            onPrimaryAction={primaryAction}
+            onToggleMute={() => setIsMuted(!isMuted)}
+            onToggleCardVisibility={toggleCardVisibility}
+            onToggleMark={toggleMark}
+            onCheckBingo={checkManagerBingo}
+            onEndGame={() => newRound('HOST_ENDED')}
+            onNewRound={() => newRound()}
+          />
+        ) : (
+          <GameSetup
+            key={setupKey}
+            manager={manager}
+            config={lobbyConfig}
+            onConfigChange={(update) => setLobbyConfig((prev) => ({ ...prev, ...update }))}
+            hosting={hosting}
+            gameId={gameId}
+            players={summarize(players)}
+            onOpenLobby={() => openLobby()}
+            onCloseLobby={closeLobby}
+            onStart={startGame}
+          />
+        )}
+      </main>
+
+      <ConfirmDialog
+        open={confirmLogout}
+        title={t_str('logout_while_hosting_title')}
+        message={t('logout_while_hosting_message')}
+        confirmLabel={t_str('logout')}
+        cancelLabel={t_str('cancel')}
+        onCancel={() => setConfirmLogout(false)}
+        onConfirm={() => {
+          closeLobby();
+          setConfirmLogout(false);
+          onLogout();
+        }}
+      />
+    </div>
+  );
 };
 
 export default ManagerView;
