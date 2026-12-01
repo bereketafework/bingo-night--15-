@@ -317,10 +317,17 @@ const amharicNumbers: { [key: number]: string } = {
     71: 'ሰባ አንድ', 72: 'ሰባ ሁለት', 73: 'ሰባ ሶስት', 74: 'ሰባ አራት', 75: 'ሰባ አምስት'
 };
 
-const getAmharicNumberWithLetter = (num: number): string => {
+// How each BINGO letter is pronounced, written in Ge'ez script so Amharic voices
+// say "Bi", "Ay", "En", "Ji", "O" instead of skipping or misreading a Latin letter.
+const AMHARIC_LETTER_NAMES: { [letter: string]: string } = {
+    B: 'ቢ', I: 'አይ', N: 'ኤን', G: 'ጂ', O: 'ኦ',
+};
+
+/** The text spoken for a called number, e.g. "B. 12" or "ቢ. አስራ ሁለት". */
+export const spokenCall = (num: number, lang: Language): string => {
     const letter = getBingoLetter(num);
-    const numberName = amharicNumbers[num] || String(num);
-    return `${letter}. ${numberName}`;
+    if (lang !== 'am') return `${letter}. ${num}`;
+    return `${AMHARIC_LETTER_NAMES[letter] ?? letter}. ${amharicNumbers[num] ?? String(num)}`;
 };
 
 export const speakText = async (text: string, lang: Language) => {
@@ -355,8 +362,7 @@ export const speakText = async (text: string, lang: Language) => {
 };
 
 export const speak = async (num: number, lang: Language) => {
-    const textToSpeak = lang === 'am' ? getAmharicNumberWithLetter(num) : `${getBingoLetter(num)}. ${num}`;
-    await speakText(textToSpeak, lang);
+    await speakText(spokenCall(num, lang), lang);
 };
 
 export const cancelSpeech = () => {

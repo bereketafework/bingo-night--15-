@@ -483,7 +483,7 @@ const translations = {
     // Bingo Modal
     'congratulations_you_won_speech': 'እንኳን ደስ አለዎት! አሸንፈዋል!',
     'you_won_prize_speech': 'የ${prize} አሸናፊ ሆነዋል!',
-    'player_got_bingo_speech': '{name} ቢንጎ ብሏል/ብላለች!',
+    'player_got_bingo_speech': '{name} ቢንጎ ብለዋል!',
     'congratulations_you_won': 'እንኳን ደስ አለዎት! አሸንፈዋል!',
     'player_got_bingo': '{name} ቢንጎ ብሏል/ብላለች!',
     'you_won_prize': 'የ${prize} አሸናፊ ሆነዋል!',
