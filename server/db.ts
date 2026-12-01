@@ -1,0 +1,239 @@
+import crypto from "crypto";
+import pg from "pg";
+
+// Tables mirror prisma/schema.prisma so the same database layout works locally
+// and on a hosted PostgreSQL (e.g. Supabase's connection string).
+const SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS users (
+  id       TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
+  name     TEXT NOT NULL UNIQUE,
+  password TEXT NOT NULL,
+  role     TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS game_logs (
+  id                      SERIAL PRIMARY KEY,
+  created_at              TIMESTAMPTZ NOT NULL DEFAULT now(),
+  game_id                 TEXT NOT NULL,
+  start_time              TEXT NOT NULL,
+  manager_id              TEXT NOT NULL,
+  manager_name            TEXT NOT NULL,
+  settings                JSONB NOT NULL,
+  players                 JSONB NOT NULL,
+  called_numbers_sequence JSONB NOT NULL,
+  winner                  JSONB
+);
+
+CREATE INDEX IF NOT EXISTS game_logs_created_at_idx ON game_logs (created_at DESC);
+
+CREATE TABLE IF NOT EXISTS settings (
+  key        TEXT PRIMARY KEY,
+  value      TEXT NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+`;
+
+export const DEFAULT_WINNING_PATTERNS = [
+  "Any Line",
+  "Two Lines",
+  "X Pattern",
+  "Rectangle",
+  "Four Corners",
+  "Full House",
+];
+
+export const hashPassword = (text: string): string =>
+  crypto.createHash("sha256").update(text).digest("hex");
+
+export const isDbConfigured = (): boolean => Boolean(process.env.DATABASE_URL);
+
+let pool: pg.Pool | null = null;
+
+function db(): pg.Pool {
+  if (!pool) {
+    pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+    pool.on("error", (err) =>
+      console.error("Unexpected PostgreSQL client error:", err.message),
+    );
+  }
+  return pool;
+}
+
+export async function closeDatabase(): Promise<void> {
+  await pool?.end();
+  pool = null;
+}
+
+/** Turns common connection failures into an actionable message. */
+export function describeDbError(err: any): string {
+  switch (err?.code) {
+    case "28P01":
+      return "password authentication failed - check DATABASE_URL in .env.local";
+    case "3D000":
+      return `${err.message} - run "npm run db:setup" to create it`;
+    case "ECONNREFUSED":
+      return "cannot reach PostgreSQL - is the server running on the host/port in DATABASE_URL?";
+    default:
+      return err?.message ?? String(err);
+  }
+}
+
+/** Creates missing tables and seeds default accounts/settings. Idempotent. */
+export async function initDatabase(): Promise<void> {
+  await db().query(SCHEMA_SQL);
+
+  const { rows: userCount } = await db().query(
+    "SELECT COUNT(*)::int AS count FROM users",
+  );
+  if (userCount[0].count === 0) {
+    console.log("Seeding initial users...");
+    const defaults: [string, string, string][] = [
+      ["superadmin", "super_admin", "superadmin123"],
+      ["admin", "admin", "admin123"],
+      ["manager1", "manager", "pass123"],
+      ["manager2", "manager", "pass123"],
+    ];
+    for (const [name, role, password] of defaults) {
+      await db().query(
+        "INSERT INTO users (name, role, password) VALUES ($1, $2, $3) ON CONFLICT (name) DO NOTHING",
+        [name, role, hashPassword(password)],
+      );
+    }
+  }
+
+  const { rows: settingCount } = await db().query(
+    "SELECT COUNT(*)::int AS count FROM settings",
+  );
+  if (settingCount[0].count === 0) {
+    console.log("Seeding initial settings...");
+    await db().query(
+      `INSERT INTO settings (key, value) VALUES ($1, $2), ($3, $4)
+       ON CONFLICT (key) DO NOTHING`,
+      [
+        "winner_prize_percentage",
+        "0.7",
+        "enabled_winning_patterns",
+        JSON.stringify(DEFAULT_WINNING_PATTERNS),
+      ],
+    );
+  }
+  console.log("Database schema and seed data are ready.");
+}
+
+// --- Users ---
+
+export interface UserRow {
+  id: string;
+  name: string;
+  role: string;
+  password: string;
+}
+
+export async function listUsers(
+  role?: string,
+): Promise<Omit<UserRow, "password">[]> {
+  const { rows } = role
+    ? await db().query("SELECT id, name, role FROM users WHERE role = $1", [role])
+    : await db().query("SELECT id, name, role FROM users");
+  return rows;
+}
+
+export async function findUserByName(name: string): Promise<UserRow | null> {
+  const { rows } = await db().query(
+    "SELECT id, name, role, password FROM users WHERE name = $1",
+    [name],
+  );
+  return rows[0] ?? null;
+}
+
+/** Returns false when the username is already taken. */
+export async function createUser(
+  name: string,
+  passwordHash: string,
+  role: string,
+): Promise<boolean> {
+  const { rowCount } = await db().query(
+    "INSERT INTO users (name, password, role) VALUES ($1, $2, $3) ON CONFLICT (name) DO NOTHING",
+    [name, passwordHash, role],
+  );
+  return rowCount === 1;
+}
+
+// --- Game logs ---
+
+export async function listGameLogs(filters: {
+  since?: Date;
+  managerId?: string;
+}) {
+  const conditions: string[] = [];
+  const params: unknown[] = [];
+  if (filters.since) {
+    params.push(filters.since);
+    conditions.push(`created_at >= $${params.length}`);
+  }
+  if (filters.managerId) {
+    params.push(filters.managerId);
+    conditions.push(`manager_id = $${params.length}`);
+  }
+  const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
+  const { rows } = await db().query(
+    `SELECT * FROM game_logs ${where} ORDER BY created_at DESC`,
+    params,
+  );
+  return rows.map((log) => ({
+    gameId: log.game_id,
+    startTime: log.start_time,
+    managerId: log.manager_id,
+    managerName: log.manager_name,
+    settings: log.settings,
+    players: log.players,
+    calledNumbersSequence: log.called_numbers_sequence,
+    winner: log.winner,
+  }));
+}
+
+export async function insertGameLog(log: any): Promise<void> {
+  // JSON values are stringified explicitly: node-postgres would otherwise send
+  // JS arrays as PostgreSQL arrays, which JSONB columns reject.
+  await db().query(
+    `INSERT INTO game_logs
+       (game_id, start_time, manager_id, manager_name, settings, players, called_numbers_sequence, winner)
+     VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7::jsonb, $8::jsonb)`,
+    [
+      log.gameId,
+      log.startTime,
+      log.managerId,
+      log.managerName,
+      JSON.stringify(log.settings),
+      JSON.stringify(log.players),
+      JSON.stringify(log.calledNumbersSequence),
+      log.winner == null ? null : JSON.stringify(log.winner),
+    ],
+  );
+}
+
+/** Deletes logs created before `before`, or all logs when omitted. */
+export async function deleteGameLogs(before?: Date): Promise<number> {
+  const { rowCount } = before
+    ? await db().query("DELETE FROM game_logs WHERE created_at < $1", [before])
+    : await db().query("DELETE FROM game_logs");
+  return rowCount ?? 0;
+}
+
+// --- Settings ---
+
+export async function getSetting(key: string): Promise<string | null> {
+  const { rows } = await db().query(
+    "SELECT value FROM settings WHERE key = $1",
+    [key],
+  );
+  return rows[0]?.value ?? null;
+}
+
+export async function upsertSetting(key: string, value: string): Promise<void> {
+  await db().query(
+    `INSERT INTO settings (key, value, updated_at) VALUES ($1, $2, now())
+     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
+    [key, value],
+  );
+}

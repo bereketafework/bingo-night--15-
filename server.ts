@@ -21,7 +21,16 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, "0.0.0.0", () => {
+  // Express 5 reports listen failures through the callback instead of throwing.
+  app.listen(PORT, "0.0.0.0", (err?: NodeJS.ErrnoException) => {
+    if (err) {
+      console.error(
+        err.code === "EADDRINUSE"
+          ? `Port ${PORT} is already in use - is another "npm run dev" still running? Stop it and try again.`
+          : `Failed to start server: ${err.message}`,
+      );
+      process.exit(1);
+    }
     console.log(`Server running on http://0.0.0.0:${PORT}`);
   });
 }

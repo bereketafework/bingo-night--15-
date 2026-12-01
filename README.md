@@ -10,11 +10,17 @@ View your app in AI Studio: https://ai.studio/apps/8e5b0336-65e7-436c-b446-5f28e
 
 ## Run Locally
 
-**Prerequisites:**  Node.js
-
+**Prerequisites:** Node.js 20+ and a local PostgreSQL server (tested with PostgreSQL 18)
 
 1. Install dependencies:
    `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
+2. Create `.env.local` (git-ignored) with your database connection string — see [.env.example](.env.example):
+   `DATABASE_URL=postgres://postgres:YOUR_PASSWORD@localhost:5432/bingo_night`
+3. Create the database, its tables and the default accounts:
+   `npm run db:setup`
+4. Run the app at http://localhost:3000:
    `npm run dev`
+
+Default accounts: `superadmin` / `superadmin123`, `admin` / `admin123`, `manager1` / `pass123`, `manager2` / `pass123`.
+
+The same backend works with any hosted PostgreSQL (e.g. Supabase) by pointing `DATABASE_URL` at it.
