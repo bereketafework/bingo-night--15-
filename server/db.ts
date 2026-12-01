@@ -65,7 +65,7 @@ export async function closeDatabase(): Promise<void> {
 export function describeDbError(err: any): string {
   switch (err?.code) {
     case "28P01":
-      return "password authentication failed - check DATABASE_URL in .env.local";
+      return "password authentication failed - check the password in DATABASE_URL in .env.local (restart the server after changing it)";
     case "3D000":
       return `${err.message} - run "npm run db:setup" to create it`;
     case "ECONNREFUSED":
