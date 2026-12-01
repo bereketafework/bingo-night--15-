@@ -29,6 +29,43 @@ Default accounts: `superadmin` / `superadmin123`, `admin` / `admin123`, `manager
 
 The server includes its own PeerJS signalling server (`/peerjs`), so a game only needs the machine running Bingo Night: players open `http://<host-computer-ip>:3000` (or the join link shown in the lobby) on the same Wi-Fi. When the app is hosted somewhere without WebSocket support, it falls back to the public PeerJS cloud.
 
+## Run with Docker
+
+**Prerequisites:** Docker with Compose v2 (e.g. Docker Desktop).
+
+```
+docker compose up -d --build
+```
+
+Open http://localhost:3000. This starts the app and a PostgreSQL 18 database. Tables and the default accounts are created on the first request, and data is kept in the `db-data` volume across restarts. Players on the same network join through `http://<host-computer-ip>:3000` as usual.
+
+Before real use, set your own database password and session secret. Compose reads them from your shell or from an env file. For example, add them to `.env.local` (git-ignored):
+
+```
+POSTGRES_PASSWORD=<letters and digits only, it goes into a connection URL>
+SESSION_SECRET=<long random string>
+```
+
+and start with `docker compose --env-file .env.local up -d --build`. Set `PORT` the same way to serve on a port other than 3000.
+
+PostgreSQL applies `POSTGRES_PASSWORD` only when the volume is first created. To change it later, run `ALTER USER bingo PASSWORD '...'` in the database, or start over with `docker compose down -v` (this deletes all data).
+
+| Command | What it does |
+| --- | --- |
+| `docker compose logs -f app` | Follow the app's logs |
+| `docker compose down` | Stop everything (data is kept) |
+| `docker compose down -v` | Stop and delete the database volume |
+| `docker compose exec db psql -U bingo bingo_night` | Open a SQL shell |
+
+**Image only** (with a PostgreSQL you already have):
+
+```
+docker build -t bingo-night .
+docker run -d -p 3000:3000 -e DATABASE_URL=postgres://... -e SESSION_SECRET=... bingo-night
+```
+
+Inside a container `localhost` is the container itself. To reach a PostgreSQL running on the host, use `host.docker.internal` in `DATABASE_URL` (on Linux, also pass `--add-host=host.docker.internal:host-gateway`).
+
 ## Scripts
 
 | Command | What it does |

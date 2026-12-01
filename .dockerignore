@@ -1,0 +1,21 @@
+# Rebuilt inside the image
+node_modules
+dist
+
+# Secrets: configuration is passed to the container as environment variables
+.env
+.env.*
+!.env.example
+*.local
+
+# Not needed to build the app
+.git
+.gitignore
+.vscode
+.idea
+.vercel
+*.log
+*.md
+Dockerfile
+docker-compose.yml
+.dockerignore

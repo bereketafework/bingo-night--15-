@@ -1,4 +1,3 @@
-import { createServer as createViteServer } from "vite";
 import http from "http";
 import path from "path";
 import express from "express";
@@ -18,6 +17,9 @@ async function startServer() {
 
   // VITE OR STATIC MIDDLEWARE (DEV vs PROD)
   if (process.env.NODE_ENV !== "production") {
+    // Loaded lazily: vite is a dev dependency, so production installs
+    // (e.g. the Docker image) don't have it.
+    const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: "spa",

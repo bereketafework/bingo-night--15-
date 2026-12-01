@@ -1,0 +1,43 @@
+# Bingo Night + PostgreSQL.
+#
+#   docker compose up -d --build      ->  http://localhost:3000
+#
+# Before real use, set POSTGRES_PASSWORD and SESSION_SECRET (see README,
+# "Run with Docker"). Keep POSTGRES_PASSWORD to letters and digits: it is
+# embedded in a connection URL.
+name: bingo-night
+
+services:
+  app:
+    build: .
+    image: bingo-night
+    restart: unless-stopped
+    ports:
+      - "${PORT:-3000}:3000"
+    environment:
+      DATABASE_URL: postgres://bingo:${POSTGRES_PASSWORD:-bingo}@db:5432/bingo_night
+      # Empty = a random secret per start, so everyone is signed out on restart.
+      SESSION_SECRET: ${SESSION_SECRET:-}
+    depends_on:
+      db:
+        condition: service_healthy
+
+  db:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: bingo_night
+      POSTGRES_USER: bingo
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-bingo}
+    volumes:
+      # PostgreSQL 18+ images keep their data under /var/lib/postgresql/18/...,
+      # so the volume goes on the parent directory (not .../data as in <= 17).
+      - db-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bingo -d bingo_night"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  db-data:
