@@ -4,7 +4,7 @@ import express from "express";
 import app from "./server-app";
 
 async function startServer() {
-  const PORT = 3000;
+  const PORT = Number(process.env.PORT) || 3000;
 
   // VITE OR STATIC MIDDLEWARE (DEV vs PROD)
   if (process.env.NODE_ENV !== "production") {

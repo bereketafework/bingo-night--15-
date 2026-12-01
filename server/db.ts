@@ -1,5 +1,5 @@
-import crypto from "crypto";
 import pg from "pg";
+import { hashPassword } from "./auth";
 
 // Tables mirror prisma/schema.prisma so the same database layout works locally
 // and on a hosted PostgreSQL (e.g. Supabase's connection string).
@@ -41,9 +41,6 @@ export const DEFAULT_WINNING_PATTERNS = [
   "Four Corners",
   "Full House",
 ];
-
-export const hashPassword = (text: string): string =>
-  crypto.createHash("sha256").update(text).digest("hex");
 
 export const isDbConfigured = (): boolean => Boolean(process.env.DATABASE_URL);
 
@@ -96,7 +93,7 @@ export async function initDatabase(): Promise<void> {
     for (const [name, role, password] of defaults) {
       await db().query(
         "INSERT INTO users (name, role, password) VALUES ($1, $2, $3) ON CONFLICT (name) DO NOTHING",
-        [name, role, hashPassword(password)],
+        [name, role, await hashPassword(password)],
       );
     }
   }
@@ -144,6 +141,22 @@ export async function findUserByName(name: string): Promise<UserRow | null> {
     [name],
   );
   return rows[0] ?? null;
+}
+
+export async function findUserById(id: string): Promise<UserRow | null> {
+  const { rows } = await db().query(
+    "SELECT id, name, role, password FROM users WHERE id = $1",
+    [id],
+  );
+  return rows[0] ?? null;
+}
+
+export async function deleteUser(id: string): Promise<void> {
+  await db().query("DELETE FROM users WHERE id = $1", [id]);
+}
+
+export async function updateUserPassword(id: string, passwordHash: string): Promise<void> {
+  await db().query("UPDATE users SET password = $1 WHERE id = $2", [passwordHash, id]);
 }
 
 /** Returns false when the username is already taken. */
