@@ -66,6 +66,27 @@ docker run -d -p 3000:3000 -e DATABASE_URL=postgres://... -e SESSION_SECRET=... 
 
 Inside a container `localhost` is the container itself. To reach a PostgreSQL running on the host, use `host.docker.internal` in `DATABASE_URL` (on Linux, also pass `--add-host=host.docker.internal:host-gateway`).
 
+## Automatic deployment
+
+Every pull request and every push to `main` runs the [CI/CD workflow](.github/workflows/ci-cd.yml): typecheck, production build and Docker image build. When a commit on `main` passes, the workflow moves the `production` branch to it.
+
+A Linux server running the app with Docker Compose (see "Run with Docker") can deploy each release on its own. It checks the `production` branch every 2 minutes and rebuilds the containers when it moves, so it needs no open ports and no GitHub runner. To turn this on, run once on the server, from the cloned repository:
+
+```
+git pull
+sudo bash scripts/install-auto-deploy.sh
+```
+
+The server must already have `.env.local`, and its user must be in the `docker` group. If a new version fails to build, the running one stays up and the server tries again on the next check.
+
+| Command (on the server) | What it does |
+| --- | --- |
+| `journalctl -u bingo-auto-deploy -f` | Follow deploys as they happen |
+| `bash scripts/auto-deploy.sh` | Deploy the latest release now |
+| `sudo systemctl disable --now bingo-auto-deploy.timer` | Turn automatic deployment off |
+
+The server's checkout follows `production`, so don't edit tracked files there; local changes are discarded on the next deploy.
+
 ## Scripts
 
 | Command | What it does |

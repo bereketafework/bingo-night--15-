@@ -1,0 +1,53 @@
+# Checks every pull request, and releases each commit on main that passes.
+#
+# Releasing moves the `production` branch to that commit. The server polls that
+# branch (scripts/auto-deploy.sh) and redeploys when it moves, so it never has to
+# be reachable from the internet and no GitHub runner runs on it.
+name: CI/CD
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A newer push cancels an older run, so an older commit can never be released
+# after a newer one.
+concurrency:
+  group: ci-cd-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Typecheck and build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+
+  docker:
+    name: Docker image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: docker build .
+
+  release:
+    name: Release to production
+    needs: [check, docker]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - name: Move the production branch to this commit
+        run: git push --force origin "HEAD:refs/heads/production"
