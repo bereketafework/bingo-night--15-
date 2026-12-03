@@ -1,7 +1,7 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import './index.css';
-import App from './App';
+import Root from './Root';
 import { LanguageProvider } from './contexts/LanguageContext';
 import { ToastProvider } from './components/Toast';
 
@@ -14,7 +14,7 @@ ReactDOM.createRoot(rootElement).render(
   <React.StrictMode>
     <LanguageProvider>
       <ToastProvider>
-        <App />
+        <Root />
       </ToastProvider>
     </LanguageProvider>
   </React.StrictMode>,

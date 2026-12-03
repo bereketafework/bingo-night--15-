@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { FilterPeriod, GameAuditLog, User, UserRole, WinningPattern } from '../types';
 import { PATTERN_TEXT, WINNING_PATTERNS } from '../constants';
 import {
@@ -48,6 +48,9 @@ import {
   TextField,
   cx,
 } from './ui';
+
+// Version switch + link to the v2 coin & hub console (Super Admin only, loaded on demand).
+const VersionSwitchPanel = lazy(() => import('../v2/client/admin/VersionSwitchPanel'));
 
 type Tab = 'overview' | 'users' | 'settings';
 type ManageableRole = 'manager' | 'admin';
@@ -544,6 +547,12 @@ const SettingsTab: React.FC<{ isSuperAdmin: boolean }> = ({ isSuperAdmin }) => {
             </>
           )}
         </Panel>
+      )}
+
+      {isSuperAdmin && (
+        <Suspense fallback={<Panel className="flex justify-center p-8 text-gray-500 lg:col-span-2"><Spinner className="size-6" /></Panel>}>
+          <VersionSwitchPanel className="lg:col-span-2" showConsoleLink />
+        </Suspense>
       )}
 
       {isSuperAdmin && (

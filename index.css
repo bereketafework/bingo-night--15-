@@ -29,6 +29,11 @@
     0% { opacity: 0; transform: scale(0.4) rotate(-90deg); }
     100% { opacity: 1; transform: none; }
   }
+  /* v2: the flat coin turning around its vertical axis. */
+  @keyframes coin-spin {
+    from { transform: rotateY(0deg); }
+    to { transform: rotateY(360deg); }
+  }
 }
 
 @layer base {
@@ -75,6 +80,46 @@
   input[type="number"]::-webkit-outer-spin-button {
     appearance: none;
     margin: 0;
+  }
+}
+
+/* v2 loading indicator: the Bingo Night coin in CSS 3D. Both faces are the coin
+   artwork; the rim is a stack of silver discs, so the coin keeps its thickness
+   when it turns edge-on. Sizes come from the element (e.g. size-6), and depth
+   scales with it through container units. */
+@layer components {
+  .coin-loader {
+    position: relative;
+    display: inline-block;
+    flex-shrink: 0;
+    aspect-ratio: 1;
+    container-type: inline-size;
+  }
+  .coin-loader-body {
+    position: absolute;
+    inset: 0;
+    transform-style: preserve-3d;
+    animation: coin-loader-spin 1.6s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+  }
+  .coin-loader-edge {
+    position: absolute;
+    inset: 1.5%;
+    border-radius: 9999px;
+    background: linear-gradient(90deg, #5b636d, #d9dee4 35%, #f4f6f8 50%, #9aa3ad 70%, #4b525a);
+  }
+  .coin-loader-face {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    backface-visibility: hidden;
+    user-select: none;
+    pointer-events: none;
+  }
+  /* perspective() lives in the transform: cqw here resolves against .coin-loader. */
+  @keyframes coin-loader-spin {
+    from { transform: perspective(500cqw) rotateX(8deg) rotateY(0deg); }
+    to { transform: perspective(500cqw) rotateX(8deg) rotateY(360deg); }
   }
 }
 

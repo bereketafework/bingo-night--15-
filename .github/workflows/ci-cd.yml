@@ -1,4 +1,5 @@
-# Checks every pull request, and releases each commit on main that passes.
+# Checks every pull request (typecheck, build, tests, Docker image), and releases
+# each commit on main that passes.
 #
 # Releasing moves the `production` branch to that commit. The server polls that
 # branch (scripts/auto-deploy.sh) and redeploys when it moves, so it never has to
@@ -33,6 +34,33 @@ jobs:
       - run: npm run typecheck
       - run: npm run build
 
+  test:
+    name: Tests (PostgreSQL)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # Each test file creates (and drops) its own database on this server.
+      TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+
   docker:
     name: Docker image
     runs-on: ubuntu-latest
@@ -42,7 +70,7 @@ jobs:
 
   release:
     name: Release to production
-    needs: [check, docker]
+    needs: [check, test, docker]
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
