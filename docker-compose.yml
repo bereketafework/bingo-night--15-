@@ -24,7 +24,7 @@ services:
       # Used once, when the database is created (see .env.example).
       SUPERADMIN_PASSWORD: ${SUPERADMIN_PASSWORD:-}
       # Version 2 (game hubs and coins) - see .env.example for each setting.
-      APP_VERSION: ${APP_VERSION:-v1}
+      APP_VERSION: ${APP_VERSION:-v2}
       LEDGER_SECRET: ${LEDGER_SECRET:-}
       LEDGER_PREVIOUS_SECRETS: ${LEDGER_PREVIOUS_SECRETS:-}
       APP_BASE_URL: ${APP_BASE_URL:-}
