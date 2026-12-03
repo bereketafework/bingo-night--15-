@@ -2,6 +2,7 @@
 // console reuses the staff session from the v1 sign-in (services/api.ts).
 import type { CallSpeed, EconomyConfig, PublicEconomyConfig, WalletBucket } from '../shared/config';
 import type {
+  EmailLinkResult,
   AdminAuditEntry,
   AdminHubRow,
   AdminOverview,
@@ -146,13 +147,16 @@ export const playerApi = {
     return result;
   },
   requestMagicLink: (email: string) => call<{ ok: true }>('/auth/magic-link', { method: 'POST', body: { email }, auth: 'none' }),
-  consumeEmailToken: async (token: string) => {
-    const result = await call<AuthResponse & { purpose: 'verify' | 'login' }>('/auth/email-token', {
+  requestPasswordReset: (identifier: string) =>
+    call<{ sentTo: string | null }>('/auth/password-reset', { method: 'POST', body: { identifier }, auth: 'none' }),
+  /** Opens an emailed link. A reset link answers `needsPassword` until it is sent again with the new `password`. */
+  consumeEmailToken: async (token: string, password?: string) => {
+    const result = await call<EmailLinkResult>('/auth/email-token', {
       method: 'POST',
-      body: { token },
+      body: { token, password },
       auth: 'none',
     });
-    savePlayerToken(result.token);
+    if ('token' in result) savePlayerToken(result.token);
     return result;
   },
   logout: async () => {

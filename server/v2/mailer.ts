@@ -67,15 +67,26 @@ export async function sendMagicLinkEmail(input: {
   to: string;
   name: string;
   link: string;
-  purpose: 'verify' | 'login';
+  purpose: 'verify' | 'login' | 'reset';
   expiresMinutes: number;
 }): Promise<void> {
-  const subject = input.purpose === 'verify' ? 'Confirm your email for Bingo Night' : 'Your Bingo Night sign-in link';
-  const action = input.purpose === 'verify' ? 'Confirm email' : 'Sign in';
-  const intro =
-    input.purpose === 'verify'
-      ? 'Confirm this email address for your Bingo Night account.'
-      : 'Use this link to sign in to your Bingo Night account.';
+  const { subject, action, intro } = {
+    verify: {
+      subject: 'Confirm your email for Bingo Night',
+      action: 'Confirm email',
+      intro: 'Confirm this email address for your Bingo Night account.',
+    },
+    login: {
+      subject: 'Your Bingo Night sign-in link',
+      action: 'Sign in',
+      intro: 'Use this link to sign in to your Bingo Night account.',
+    },
+    reset: {
+      subject: 'Reset your Bingo Night password',
+      action: 'Choose a new password',
+      intro: 'Someone asked to reset the password of your Bingo Night account. Open this link to choose a new one. Until you do, your password stays the same.',
+    },
+  }[input.purpose];
   const text = `Hi ${input.name},\n\n${intro}\n\n${input.link}\n\nThe link works once and expires in ${input.expiresMinutes} minutes. If you did not ask for it, ignore this email.\n`;
   const html = `<div style="font-family:system-ui,sans-serif;max-width:480px;margin:auto;padding:24px;color:#111">
   <h2 style="margin:0 0 12px">Bingo Night</h2>

@@ -144,6 +144,7 @@ player.post(
     return { ok: true };
   }),
 );
+player.post('/auth/password-reset', handle(async (req) => players.requestPasswordReset(req.body ?? {}, requestMeta(req))));
 
 player.use(requirePlayer);
 

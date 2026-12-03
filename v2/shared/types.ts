@@ -36,6 +36,13 @@ export interface AuthResponse {
   verificationSent?: boolean;
 }
 
+export type EmailLinkPurpose = 'verify' | 'login' | 'reset';
+
+/** Result of opening an emailed link. A reset link first asks for the new password. */
+export type EmailLinkResult =
+  | (AuthResponse & { purpose: EmailLinkPurpose })
+  | { purpose: 'reset'; needsPassword: true; name: string };
+
 // --- Wallet ---
 
 export interface WalletBalances {
