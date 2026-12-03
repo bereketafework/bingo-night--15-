@@ -2,7 +2,7 @@
 #
 #   docker compose up -d --build      ->  http://localhost:3000
 #
-# Before real use, set POSTGRES_PASSWORD and SESSION_SECRET (see README,
+# Before real use, set POSTGRES_PASSWORD, SESSION_SECRET and LEDGER_SECRET (see README,
 # "Run with Docker"). Keep POSTGRES_PASSWORD to letters and digits: it is
 # embedded in a connection URL.
 name: bingo-night
@@ -13,11 +13,28 @@ services:
     image: bingo-night
     restart: unless-stopped
     ports:
-      - "${PORT:-3000}:3000"
+      # BIND_ADDRESS=127.0.0.1 keeps the port off the network when a reverse
+      # proxy (Caddy, nginx) on the same machine serves the app. Docker opens
+      # published ports past ufw, so a firewall rule alone does not do this.
+      - "${BIND_ADDRESS:-0.0.0.0}:${PORT:-3000}:3000"
     environment:
       DATABASE_URL: postgres://bingo:${POSTGRES_PASSWORD:-bingo}@db:5432/bingo_night
       # Empty = a random secret per start, so everyone is signed out on restart.
       SESSION_SECRET: ${SESSION_SECRET:-}
+      # Used once, when the database is created (see .env.example).
+      SUPERADMIN_PASSWORD: ${SUPERADMIN_PASSWORD:-}
+      # Version 2 (game hubs and coins) - see .env.example for each setting.
+      APP_VERSION: ${APP_VERSION:-v1}
+      LEDGER_SECRET: ${LEDGER_SECRET:-}
+      LEDGER_PREVIOUS_SECRETS: ${LEDGER_PREVIOUS_SECRETS:-}
+      APP_BASE_URL: ${APP_BASE_URL:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURE: ${SMTP_SECURE:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      TRUST_PROXY: ${TRUST_PROXY:-}
     depends_on:
       db:
         condition: service_healthy

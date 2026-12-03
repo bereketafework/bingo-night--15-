@@ -29,6 +29,8 @@ import {
   verifyPassword,
   verifyToken,
 } from "./server/auth";
+import { appVersionRouter } from "./server/appVersion";
+import { v2Router } from "./server/v2/routes";
 
 // Demo accounts, used only when no DATABASE_URL is configured at all.
 const OFFLINE_USERS: Record<string, { password: string; role: UserRole }> = {
@@ -137,7 +139,22 @@ const requireDb = (_req: Request, res: Response, next: NextFunction) => {
 };
 
 const app = express();
+// Behind a reverse proxy (nginx, Caddy, a load balancer) set TRUST_PROXY (e.g. "1")
+// so req.ip is the player's address, which rate limits and audit logs rely on.
+if (process.env.TRUST_PROXY) {
+  const value = process.env.TRUST_PROXY;
+  app.set("trust proxy", /^\d+$/.test(value) ? Number(value) : value === "true" ? true : value);
+}
 app.use(express.json({ limit: "1mb" }));
+
+const dbReady = async (_req: Request, _res: Response, next: NextFunction) => {
+  await ensureDbReady();
+  next();
+};
+
+// Version 2 (player accounts, game hubs, coins) and the version switch.
+app.use("/api/v2", dbReady, v2Router);
+app.use("/api", dbReady, appVersionRouter);
 
 // --- API ROUTES ---
 
@@ -465,4 +482,5 @@ app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
   res.status(500).json({ error: "Internal server error", details: err?.message });
 });
 
+export { ensureDbReady };
 export default app;

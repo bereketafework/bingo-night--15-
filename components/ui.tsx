@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { createContext, useContext, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { BingoCard } from '../types';
 import { BINGO_LETTERS } from '../constants';
@@ -76,12 +76,22 @@ export const IconButton: React.FC<IconButtonProps> = ({ label, icon, size = 'md'
   />
 );
 
-export const Spinner: React.FC<{ className?: string }> = ({ className }) => (
-  <svg className={cx('size-4 animate-spin', className)} viewBox="0 0 24 24" fill="none" aria-hidden="true">
-    <circle cx="12" cy="12" r="10" stroke="currentColor" strokeOpacity="0.25" strokeWidth="4" />
-    <path d="M22 12a10 10 0 0 0-10-10" stroke="currentColor" strokeWidth="4" strokeLinecap="round" />
-  </svg>
-);
+/**
+ * Lets an app replace every loading indicator below it (v2 provides its
+ * spinning coin). Without a provider, the classic ring is used.
+ */
+export const SpinnerContext = createContext<React.FC<{ className?: string }> | null>(null);
+
+export const Spinner: React.FC<{ className?: string }> = ({ className }) => {
+  const Custom = useContext(SpinnerContext);
+  if (Custom) return <Custom className={className} />;
+  return (
+    <svg className={cx('size-4 animate-spin', className)} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <circle cx="12" cy="12" r="10" stroke="currentColor" strokeOpacity="0.25" strokeWidth="4" />
+      <path d="M22 12a10 10 0 0 0-10-10" stroke="currentColor" strokeWidth="4" strokeLinecap="round" />
+    </svg>
+  );
+};
 
 // --- Surfaces ---
 
@@ -293,6 +303,10 @@ export const FieldLabel: React.FC<{ children: React.ReactNode; className?: strin
 
 const MODAL_SIZES = { sm: 'max-w-md', md: 'max-w-lg', lg: 'max-w-3xl', xl: 'max-w-6xl' };
 
+// Open modals, innermost last: Escape only closes the top one when dialogs are stacked.
+const openModals: number[] = [];
+let nextModalId = 1;
+
 export const Modal: React.FC<{
   open: boolean;
   onClose: () => void;
@@ -309,9 +323,11 @@ export const Modal: React.FC<{
 
   useEffect(() => {
     if (!open) return;
+    const modalId = nextModalId++;
+    openModals.push(modalId);
     const previouslyFocused = document.activeElement as HTMLElement | null;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && dismissible) onCloseRef.current();
+      if (e.key === 'Escape' && dismissible && openModals[openModals.length - 1] === modalId) onCloseRef.current();
     };
     document.addEventListener('keydown', onKeyDown);
     const previousOverflow = document.body.style.overflow;
@@ -323,6 +339,7 @@ export const Modal: React.FC<{
       (target ?? dialogRef.current)?.focus();
     }, 0);
     return () => {
+      openModals.splice(openModals.indexOf(modalId), 1);
       document.removeEventListener('keydown', onKeyDown);
       document.body.style.overflow = previousOverflow;
       clearTimeout(focusTimer);

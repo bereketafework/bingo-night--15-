@@ -1,0 +1,266 @@
+// Live state for a signed-in player: one WebSocket that pushes the lobby, who is
+// online, the player's hub, number calls, wallet balance and notifications.
+// Reconnects with backoff; every (re)connect starts with a full "hello" snapshot.
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import type { PublicEconomyConfig } from '../shared/config';
+import type {
+  HubDetail,
+  HubJoinRequest,
+  HubSummary,
+  OnlinePlayer,
+  PlayerNotification,
+  PlayerProfile,
+  ServerMessage,
+  WalletBalances,
+} from '../shared/types';
+
+export type ConnectionStatus = 'connecting' | 'open' | 'reconnecting';
+export type SessionEndReason = 'logout' | 'suspended' | 'revoked' | 'version_switched';
+
+export interface V2State {
+  status: ConnectionStatus;
+  /** True once the first snapshot arrived. */
+  ready: boolean;
+  player: PlayerProfile | null;
+  wallet: WalletBalances | null;
+  online: OnlinePlayer[];
+  hubs: HubSummary[];
+  /** The hub the player is in, or the finished hub they have not dismissed yet. */
+  currentHub: HubDetail | null;
+  invites: HubJoinRequest[];
+  notifications: PlayerNotification[];
+  config: PublicEconomyConfig | null;
+}
+
+type Action =
+  | { type: 'status'; status: ConnectionStatus }
+  | { type: 'message'; message: ServerMessage }
+  | { type: 'setHub'; hub: HubDetail | null }
+  | { type: 'dismissHub' }
+  | { type: 'setWallet'; wallet: WalletBalances }
+  | { type: 'setPlayer'; player: PlayerProfile }
+  | { type: 'dropNotification'; id: string };
+
+const initialState: V2State = {
+  status: 'connecting',
+  ready: false,
+  player: null,
+  wallet: null,
+  online: [],
+  hubs: [],
+  currentHub: null,
+  invites: [],
+  notifications: [],
+  config: null,
+};
+
+// Hubs the player closed after they ended; later pushes for them are ignored.
+const dismissed = new Set<string>();
+
+function reducer(state: V2State, action: Action): V2State {
+  switch (action.type) {
+    case 'status':
+      return { ...state, status: action.status };
+    case 'setHub':
+      if (action.hub) dismissed.delete(action.hub.id);
+      return { ...state, currentHub: action.hub };
+    case 'dismissHub':
+      if (state.currentHub) dismissed.add(state.currentHub.id);
+      return { ...state, currentHub: null };
+    case 'setWallet':
+      return { ...state, wallet: action.wallet };
+    case 'setPlayer':
+      return { ...state, player: action.player };
+    case 'dropNotification':
+      return { ...state, notifications: state.notifications.filter((n) => n.id !== action.id) };
+    case 'message':
+      return applyMessage(state, action.message);
+  }
+}
+
+function applyMessage(state: V2State, message: ServerMessage): V2State {
+  switch (message.type) {
+    case 'hello': {
+      // Keep showing a finished hub's results across a reconnect.
+      const keepFinished =
+        !message.currentHub && state.currentHub && (state.currentHub.status === 'finished' || state.currentHub.status === 'cancelled');
+      return {
+        ...state,
+        ready: true,
+        status: 'open',
+        player: message.player,
+        wallet: message.wallet,
+        online: message.online,
+        hubs: message.hubs,
+        currentHub: message.currentHub ?? (keepFinished ? state.currentHub : null),
+        invites: message.invites,
+        config: message.config,
+      };
+    }
+    case 'online':
+      return { ...state, online: message.players };
+    case 'hubs':
+      return { ...state, hubs: message.hubs };
+    case 'hub': {
+      const hub = message.hub;
+      if (dismissed.has(hub.id)) return state;
+      const isCurrent = state.currentHub?.id === hub.id;
+      const seated = hub.me?.status === 'active';
+      if (!isCurrent && !seated) return state;
+      return { ...state, currentHub: hub };
+    }
+    case 'call': {
+      const hub = state.currentHub;
+      if (!hub || hub.id !== message.hubId) return state;
+      if (hub.called[message.index] === message.number) return { ...state, currentHub: { ...hub, nextCallAt: message.nextCallAt } };
+      const called = hub.called.slice(0, message.index);
+      called[message.index] = message.number;
+      return { ...state, currentHub: { ...hub, called, nextCallAt: message.nextCallAt } };
+    }
+    case 'hub_left':
+      return state.currentHub?.id === message.hubId ? { ...state, currentHub: null } : state;
+    case 'wallet':
+      return { ...state, wallet: message.wallet };
+    case 'invites':
+      return { ...state, invites: message.invites };
+    case 'notify':
+      return { ...state, notifications: [message.notification, ...state.notifications].slice(0, 30) };
+    case 'config':
+      return { ...state, config: message.config };
+    case 'profile':
+      return { ...state, player: message.player };
+    default:
+      return state;
+  }
+}
+
+interface V2ContextValue extends V2State {
+  /** Show a hub returned by a REST call right away (the push follows). */
+  setCurrentHub: (hub: HubDetail | null) => void;
+  /** Close a finished/cancelled hub's results and go back to the lobby. */
+  dismissHub: () => void;
+  setWallet: (wallet: WalletBalances) => void;
+  setPlayer: (player: PlayerProfile) => void;
+  dropNotification: (id: string) => void;
+  /** Milliseconds to add to Date.now() to match the server clock (for countdowns). */
+  clockOffset: number;
+}
+
+const V2Context = createContext<V2ContextValue | null>(null);
+
+const RECONNECT_DELAYS = [500, 1000, 2000, 4000, 8000, 15000];
+
+export const V2RealtimeProvider: React.FC<{
+  token: string;
+  onSessionEnded: (reason: SessionEndReason) => void;
+  children: React.ReactNode;
+}> = ({ token, onSessionEnded, children }) => {
+  const [state, dispatch] = useReducer(reducer, initialState);
+  const [clockOffset, setClockOffset] = useState(0);
+  const endedRef = useRef(onSessionEnded);
+  endedRef.current = onSessionEnded;
+
+  useEffect(() => {
+    let socket: WebSocket | null = null;
+    let attempt = 0;
+    let closedByUs = false;
+    let reconnectTimer: number | undefined;
+    let pingTimer: number | undefined;
+
+    const connect = () => {
+      dispatch({ type: 'status', status: attempt === 0 ? 'connecting' : 'reconnecting' });
+      const protocol = window.location.protocol === 'https:' ? 'wss' : 'ws';
+      socket = new WebSocket(`${protocol}://${window.location.host}/api/v2/ws`);
+      socket.onopen = () => {
+        socket?.send(JSON.stringify({ type: 'auth', token }));
+        pingTimer = window.setInterval(() => socket?.readyState === WebSocket.OPEN && socket.send(JSON.stringify({ type: 'ping' })), 25_000);
+      };
+      socket.onmessage = (event) => {
+        let message: ServerMessage;
+        try {
+          message = JSON.parse(event.data);
+        } catch {
+          return;
+        }
+        if (message.type === 'session_ended') {
+          closedByUs = true;
+          endedRef.current(message.reason);
+          return;
+        }
+        if (message.type === 'hello') attempt = 0;
+        dispatch({ type: 'message', message });
+      };
+      socket.onclose = (event) => {
+        window.clearInterval(pingTimer);
+        if (closedByUs) return;
+        if (event.code === 4001 || event.code === 4002) {
+          endedRef.current(event.code === 4002 ? 'version_switched' : 'revoked');
+          return;
+        }
+        const delay = RECONNECT_DELAYS[Math.min(attempt, RECONNECT_DELAYS.length - 1)];
+        attempt++;
+        dispatch({ type: 'status', status: 'reconnecting' });
+        reconnectTimer = window.setTimeout(connect, delay);
+      };
+    };
+
+    connect();
+    // Reconnect immediately when the device comes back online or the tab wakes up.
+    const wake = () => {
+      if (socket && socket.readyState !== WebSocket.OPEN && socket.readyState !== WebSocket.CONNECTING && !closedByUs) {
+        window.clearTimeout(reconnectTimer);
+        attempt = 0;
+        connect();
+      }
+    };
+    window.addEventListener('online', wake);
+    document.addEventListener('visibilitychange', wake);
+
+    // Estimate the server clock once, from the Date header (countdowns use it).
+    fetch('/api/app-config', { method: 'HEAD' })
+      .then((response) => {
+        const serverDate = response.headers.get('date');
+        if (serverDate) setClockOffset(new Date(serverDate).getTime() + 500 - Date.now());
+      })
+      .catch(() => {});
+
+    return () => {
+      closedByUs = true;
+      window.clearTimeout(reconnectTimer);
+      window.clearInterval(pingTimer);
+      window.removeEventListener('online', wake);
+      document.removeEventListener('visibilitychange', wake);
+      socket?.close(1000, 'bye');
+    };
+  }, [token]);
+
+  const setCurrentHub = useCallback((hub: HubDetail | null) => dispatch({ type: 'setHub', hub }), []);
+  const dismissHub = useCallback(() => dispatch({ type: 'dismissHub' }), []);
+  const setWallet = useCallback((wallet: WalletBalances) => dispatch({ type: 'setWallet', wallet }), []);
+  const setPlayer = useCallback((player: PlayerProfile) => dispatch({ type: 'setPlayer', player }), []);
+  const dropNotification = useCallback((id: string) => dispatch({ type: 'dropNotification', id }), []);
+
+  const value = useMemo<V2ContextValue>(
+    () => ({ ...state, setCurrentHub, dismissHub, setWallet, setPlayer, dropNotification, clockOffset }),
+    [state, setCurrentHub, dismissHub, setWallet, setPlayer, dropNotification, clockOffset],
+  );
+  return <V2Context.Provider value={value}>{children}</V2Context.Provider>;
+};
+
+export const useV2 = (): V2ContextValue => {
+  const context = useContext(V2Context);
+  if (!context) throw new Error('useV2 must be used inside V2RealtimeProvider');
+  return context;
+};
+
+/** Re-renders every `intervalMs` and returns ms left until `iso` (0 when past). */
+export function useCountdown(iso: string | null | undefined, clockOffset = 0, intervalMs = 250): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!iso) return;
+    const timer = window.setInterval(() => setNow(Date.now()), intervalMs);
+    return () => window.clearInterval(timer);
+  }, [iso, intervalMs]);
+  if (!iso) return 0;
+  return Math.max(0, new Date(iso).getTime() - (now + clockOffset));
+}

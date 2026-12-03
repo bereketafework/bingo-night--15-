@@ -56,6 +56,9 @@ function db(): pg.Pool {
   return pool;
 }
 
+/** The shared connection pool (also used by the version 2 modules). */
+export const getPool = (): pg.Pool => db();
+
 export async function closeDatabase(): Promise<void> {
   await pool?.end();
   pool = null;
@@ -84,12 +87,21 @@ export async function initDatabase(): Promise<void> {
   );
   if (userCount[0].count === 0) {
     console.log("Seeding initial users...");
-    const defaults: [string, string, string][] = [
-      ["superadmin", "super_admin", "superadmin123"],
-      ["admin", "admin", "admin123"],
-      ["manager1", "manager", "pass123"],
-      ["manager2", "manager", "pass123"],
-    ];
+    // On a server, SUPERADMIN_PASSWORD replaces the well-known demo accounts:
+    // only `superadmin` is created, with that password, and the Super Admin
+    // adds the other staff from the dashboard.
+    const superAdminPassword = process.env.SUPERADMIN_PASSWORD ?? "";
+    if (superAdminPassword && superAdminPassword.length < 10) {
+      throw new Error("SUPERADMIN_PASSWORD must be at least 10 characters.");
+    }
+    const defaults: [string, string, string][] = superAdminPassword
+      ? [["superadmin", "super_admin", superAdminPassword]]
+      : [
+          ["superadmin", "super_admin", "superadmin123"],
+          ["admin", "admin", "admin123"],
+          ["manager1", "manager", "pass123"],
+          ["manager2", "manager", "pass123"],
+        ];
     for (const [name, role, password] of defaults) {
       await db().query(
         "INSERT INTO users (name, role, password) VALUES ($1, $2, $3) ON CONFLICT (name) DO NOTHING",
