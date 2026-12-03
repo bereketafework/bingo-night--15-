@@ -359,6 +359,14 @@ ALTER TABLE v2_hub_entries
 ALTER TABLE v2_hub_invites ADD COLUMN card_choice JSONB;
 `,
   },
+  {
+    version: 3,
+    name: 'password reset links',
+    sql: `
+ALTER TABLE v2_email_tokens DROP CONSTRAINT v2_email_tokens_purpose_check;
+ALTER TABLE v2_email_tokens ADD CONSTRAINT v2_email_tokens_purpose_check CHECK (purpose IN ('verify', 'login', 'reset'));
+`,
+  },
 ];
 
 const MIGRATION_LOCK = 0x6269_6e67; // "bing"

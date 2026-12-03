@@ -1,10 +1,10 @@
 // Player accounts: registration, password sign-in, server-side sessions and
 // email magic links (confirm an address, or sign in with a confirmed one).
 import crypto from 'crypto';
-import type { AuthResponse, PlayerProfile } from '../../v2/shared/types';
+import type { AuthResponse, EmailLinkResult, PlayerProfile } from '../../v2/shared/types';
 import { hashPassword, verifyPassword } from '../auth';
 import { iso, pool, withTransaction, type Db } from './db';
-import { badRequest, conflict, forbidden, notFound, unauthorized, PG } from './errors';
+import { AppError, badRequest, conflict, forbidden, notFound, unauthorized, PG } from './errors';
 import { getConfig } from './config';
 import { grantSignupBonus } from './wallet';
 import { rateLimit, clearRateLimit } from './rateLimit';
@@ -14,7 +14,8 @@ import { audit, type StaffActor } from './audit';
 
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const TOUCH_INTERVAL_MS = 5 * 60 * 1000;
-const EMAIL_TOKEN_TTL_MIN = { verify: 24 * 60, login: 15 } as const;
+const EMAIL_TOKEN_TTL_MIN = { verify: 24 * 60, login: 15, reset: 30 } as const;
+type EmailPurpose = keyof typeof EMAIL_TOKEN_TTL_MIN;
 const MIN_PASSWORD = 8;
 const MAX_PASSWORD = 200;
 
@@ -134,7 +135,7 @@ async function issueEmailToken(
   db: Db,
   player: { id: string; name: string },
   email: string,
-  purpose: 'verify' | 'login',
+  purpose: EmailPurpose,
   requestOrigin: string | null,
 ): Promise<boolean> {
   if (emailDelivery() === 'disabled') {
@@ -264,16 +265,65 @@ export async function requestMagicLink(input: { email?: unknown }, meta: Request
   await issueEmailToken(pool(), rows[0], email, 'login', meta.origin);
 }
 
-/** Opens an emailed link: confirms the email (and releases a held signup bonus) or signs in. */
-export async function consumeEmailToken(input: { token?: unknown }, meta: RequestMeta): Promise<AuthResponse & { purpose: 'verify' | 'login' }> {
+/** "jo***@gmail.com": enough for the player to recognise the address, without revealing it. */
+export function maskEmail(email: string): string {
+  const [local, domain] = email.split('@');
+  return `${local.slice(0, local.length > 3 ? 2 : 1)}***@${domain}`;
+}
+
+/**
+ * Forgot password: emails a reset link to the account's confirmed email
+ * address. The player enters their name (or that email); they never type the
+ * address the link goes to, so the link can only reach the address on file.
+ */
+export async function requestPasswordReset(input: { identifier?: unknown }, meta: RequestMeta): Promise<{ sentTo: string | null }> {
+  const identifier = String(input.identifier ?? '').normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase();
+  if (!identifier) throw badRequest('MISSING_FIELDS', 'Enter your name or your confirmed email.');
+  rateLimit(`reset-ip:${meta.ip}`, 10, 60 * 60_000, 'Too many reset requests from this network. Try again later.');
+  const byEmail = identifier.includes('@');
+
+  const { rows } = await pool().query(
+    byEmail
+      ? 'SELECT id, name, status, email, email_verified_at FROM v2_players WHERE email = $1 AND email_verified_at IS NOT NULL'
+      : 'SELECT id, name, status, email, email_verified_at FROM v2_players WHERE name_key = $1',
+    [byEmail ? normalizeEmail(identifier) : identifier],
+  );
+  const row = rows[0];
+  // An email address gets the same answer whether or not an account uses it,
+  // so this cannot be used to find out who plays. Names are public anyway.
+  if (byEmail && (!row || row.status !== 'active')) return { sentTo: null };
+  if (!row) throw notFound('No player has this name. Check the spelling.', 'NO_ACCOUNT');
+  if (row.status !== 'active') throw forbidden('This account is suspended. Contact an admin.', 'ACCOUNT_SUSPENDED');
+  if (!row.email || !row.email_verified_at) {
+    throw badRequest(
+      'NO_VERIFIED_EMAIL',
+      'This account has no confirmed email, so its password cannot be reset by email. Contact an admin.',
+    );
+  }
+  rateLimit(`reset-player:${row.id}`, 3, 15 * 60_000, 'A reset link was sent recently. Check your inbox or wait a few minutes.');
+  const sent = await issueEmailToken(pool(), row, row.email, 'reset', meta.origin);
+  if (!sent) throw new AppError(503, 'EMAIL_UNAVAILABLE', 'Email cannot be sent right now. Contact an admin.');
+  return { sentTo: byEmail ? null : maskEmail(row.email) };
+}
+
+/**
+ * Opens an emailed link: confirms the email (and releases a held signup
+ * bonus), signs in, or - for a reset link, together with `password` - sets a
+ * new password, signs out every other device and signs in.
+ */
+export async function consumeEmailToken(
+  input: { token?: unknown; password?: unknown },
+  meta: RequestMeta,
+): Promise<EmailLinkResult> {
   const token = String(input.token ?? '');
   if (!token || token.length > 100) throw badRequest('INVALID_LINK', 'This link is invalid.');
   rateLimit(`email-token:${meta.ip}`, 30, 15 * 60_000);
   const config = await getConfig();
+  const newPasswordHash = input.password === undefined ? null : await hashPassword(checkPassword(input.password));
 
-  const result = await withTransaction(async (tx) => {
+  const result = await withTransaction(async (tx): Promise<EmailLinkResult> => {
     const { rows } = await tx.query(
-      `SELECT t.*, p.name, p.email AS current_email, p.status, p.bonus_pending
+      `SELECT t.*, p.name, p.email AS current_email, p.email_verified_at, p.status, p.bonus_pending
          FROM v2_email_tokens t JOIN v2_players p ON p.id = t.player_id
         WHERE t.token_hash = $1 FOR UPDATE OF t`,
       [sha256(token)],
@@ -283,6 +333,19 @@ export async function consumeEmailToken(input: { token?: unknown }, meta: Reques
       throw badRequest('LINK_EXPIRED', 'This link has expired or was already used. Ask for a new one.');
     }
     if (row.status !== 'active') throw forbidden('This account is suspended. Contact an admin.', 'ACCOUNT_SUSPENDED');
+
+    if (row.purpose === 'reset') {
+      if (row.current_email !== row.email || !row.email_verified_at) {
+        throw badRequest('LINK_EXPIRED', 'Your email address changed after this link was sent. Ask for a new one.');
+      }
+      if (!newPasswordHash) return { purpose: 'reset', needsPassword: true, name: row.name };
+      await tx.query('UPDATE v2_email_tokens SET used_at = now() WHERE player_id = $1 AND used_at IS NULL', [row.player_id]);
+      await tx.query('UPDATE v2_players SET password_hash = $2 WHERE id = $1', [row.player_id, newPasswordHash]);
+      await revokeAllSessions(tx, row.player_id);
+      const sessionToken = await createSession(tx, row.player_id, meta);
+      return { token: sessionToken, player: await getProfile(tx, row.player_id), purpose: 'reset' };
+    }
+
     await tx.query('UPDATE v2_email_tokens SET used_at = now() WHERE token_hash = $1', [row.token_hash]);
 
     if (row.purpose === 'verify') {
@@ -303,10 +366,14 @@ export async function consumeEmailToken(input: { token?: unknown }, meta: Reques
       }
     }
     const sessionToken = await createSession(tx, row.player_id, meta);
-    return { token: sessionToken, player: await getProfile(tx, row.player_id), purpose: row.purpose as 'verify' | 'login' };
+    return { token: sessionToken, player: await getProfile(tx, row.player_id), purpose: row.purpose as EmailPurpose };
   });
-  events.emit('profile', result.player.id);
-  events.emit('wallet', result.player.id);
+  if ('player' in result) {
+    // A new password signs out every open tab and device.
+    if (result.purpose === 'reset') events.emit('endSessions', result.player.id, 'revoked');
+    events.emit('profile', result.player.id);
+    events.emit('wallet', result.player.id);
+  }
   return result;
 }
 

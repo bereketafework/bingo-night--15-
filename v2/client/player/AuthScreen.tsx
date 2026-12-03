@@ -10,7 +10,7 @@ import { useV2Text } from '../i18n';
 import { Coin3D, CoinAmount, CoinIcon } from '../components/Coin';
 import { MailIcon } from './icons';
 
-type Mode = 'signin' | 'register' | 'magic';
+type Mode = 'signin' | 'register' | 'reset';
 
 const ErrorLine: React.FC<{ message: string | null }> = ({ message }) =>
   message ? (
@@ -96,7 +96,8 @@ const AuthScreen: React.FC<{ onSignedIn: () => void }> = ({ onSignedIn }) => {
   const [phone, setPhone] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [magicSent, setMagicSent] = useState(false);
+  // After a reset request: the masked address the link went to (null when the player typed the email).
+  const [resetSent, setResetSent] = useState<{ sentTo: string | null } | null>(null);
   const [registered, setRegistered] = useState<AuthResponse | null>(null);
 
   const loadConfig = useCallback(() => {
@@ -112,7 +113,7 @@ const AuthScreen: React.FC<{ onSignedIn: () => void }> = ({ onSignedIn }) => {
   const switchMode = (next: Mode) => {
     setMode(next);
     setError(null);
-    setMagicSent(false);
+    setResetSent(null);
   };
 
   const passwordError = mode === 'register' && password && password.length < 8 ? t('player.auth.password_short') : undefined;
@@ -140,8 +141,7 @@ const AuthScreen: React.FC<{ onSignedIn: () => void }> = ({ onSignedIn }) => {
         });
         setRegistered(result);
       } else {
-        await playerApi.requestMagicLink(email.trim());
-        setMagicSent(true);
+        setResetSent(await playerApi.requestPasswordReset(identifier.trim()));
       }
     } catch (err) {
       setError(errorText(err));
@@ -172,7 +172,7 @@ const AuthScreen: React.FC<{ onSignedIn: () => void }> = ({ onSignedIn }) => {
         <CoinLoader className="py-10" />
       ) : (
         <>
-          {mode !== 'magic' && (
+          {mode !== 'reset' && (
             <SegmentedControl
               label={t('player.auth.mode')}
               value={mode}
@@ -198,10 +198,14 @@ const AuthScreen: React.FC<{ onSignedIn: () => void }> = ({ onSignedIn }) => {
 
           {mode === 'register' && registrationClosed ? (
             <ErrorLine message={t('error.REGISTRATION_CLOSED')} />
-          ) : mode === 'magic' && magicSent ? (
-            <div className="space-y-5 text-center">
+          ) : mode === 'reset' && resetSent ? (
+            <div className="space-y-5 text-center" aria-live="polite">
               <MailIcon className="mx-auto size-10 text-sky-300" />
-              <p className="text-gray-300">{t('player.auth.magic_sent', { email: email.trim() })}</p>
+              <p className="text-gray-300">
+                {resetSent.sentTo
+                  ? t('player.reset.sent_to', { email: resetSent.sentTo })
+                  : t('player.reset.sent_if_exists', { email: identifier.trim() })}
+              </p>
               <Button className="w-full" onClick={() => switchMode('signin')}>
                 {t('player.auth.back_to_sign_in')}
               </Button>
@@ -278,16 +282,15 @@ const AuthScreen: React.FC<{ onSignedIn: () => void }> = ({ onSignedIn }) => {
                 </>
               )}
 
-              {mode === 'magic' && (
+              {mode === 'reset' && (
                 <>
-                  <p className="text-sm text-gray-400">{t('player.auth.magic_intro')}</p>
+                  <h2 className="font-display text-lg font-bold text-white">{t('player.reset.title')}</h2>
+                  <p className="text-sm text-gray-400">{t('player.reset.intro')}</p>
                   <TextField
-                    label={t('player.auth.email')}
-                    type="email"
-                    inputMode="email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    autoComplete="email"
+                    label={t('player.auth.identifier')}
+                    value={identifier}
+                    onChange={(e) => setIdentifier(e.target.value)}
+                    autoComplete="username"
                     autoFocus
                     required
                   />
@@ -307,22 +310,22 @@ const AuthScreen: React.FC<{ onSignedIn: () => void }> = ({ onSignedIn }) => {
                     ? !identifier.trim() || !password
                     : mode === 'register'
                       ? !name.trim() || password.length < 8 || password !== confirm
-                      : !email.trim()
+                      : !identifier.trim()
                 }
               >
-                {mode === 'signin' ? t('player.auth.sign_in') : mode === 'register' ? t('player.auth.create_account') : t('player.auth.send_link')}
+                {mode === 'signin' ? t('player.auth.sign_in') : mode === 'register' ? t('player.auth.create_account') : t('player.reset.send')}
               </Button>
 
               {mode === 'signin' && (
                 <button
                   type="button"
-                  onClick={() => switchMode('magic')}
+                  onClick={() => switchMode('reset')}
                   className="mx-auto block text-sm font-medium text-amber-300 hover:text-amber-200"
                 >
                   {t('player.auth.forgot')}
                 </button>
               )}
-              {mode === 'magic' && (
+              {mode === 'reset' && (
                 <button
                   type="button"
                   onClick={() => switchMode('signin')}
