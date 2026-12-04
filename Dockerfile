@@ -33,6 +33,8 @@ ENV NODE_ENV=production \
 COPY package.json ./
 COPY --from=deps /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
+# Admin tool: docker compose exec app node scripts/set-staff-password.cjs superadmin
+COPY scripts/set-staff-password.cjs ./scripts/
 
 # Files stay owned by root, so the app can read but not modify its own code.
 USER node
