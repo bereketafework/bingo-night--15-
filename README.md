@@ -175,6 +175,23 @@ bingo.example.com {
 
 Then set `APP_BASE_URL=https://bingo.example.com`, `TRUST_PROXY=1` and `BIND_ADDRESS=127.0.0.1` in `.env.local` and run the `up -d` command again. `BIND_ADDRESS` closes port 3000 to the outside, so players only come in over HTTPS.
 
+**Put it on the internet (Cloudflare Tunnel).** This works from any network, even a VM at home behind a router, with no open ports or public IP address. You need a free Cloudflare account and a domain that uses Cloudflare's nameservers.
+
+1. In the Cloudflare dashboard, go to **Zero Trust → Networks → Tunnels → Create a tunnel**, choose **Cloudflared**, name it, and copy the token from the install command (the long text after `--token`).
+2. Under **Public hostnames**, add e.g. `bingo.example.com` with service type `HTTP` and URL `app:3000`.
+3. Add to `.env.local`, then run the `up -d` command again:
+
+   ```
+   COMPOSE_PROFILES=tunnel
+   CLOUDFLARE_TUNNEL_TOKEN=<token>
+   APP_BASE_URL=https://bingo.example.com
+   TRUST_PROXY=1
+   ```
+
+The tunnel container keeps running across restarts and deploys. Cloudflare provides HTTPS and passes WebSockets through. To try it without a domain, run `docker run --rm --network bingo-night_default cloudflare/cloudflared:latest tunnel --no-autoupdate --url http://app:3000`: it prints a random `https://….trycloudflare.com` address that lasts until you stop it (set `APP_BASE_URL` to it for email links to work).
+
+**Staff passwords.** Change them before the server is reachable from the internet. The Super Admin's password (which the dashboard cannot change) and any other staff account's are set with `docker compose exec app node scripts/set-staff-password.cjs superadmin`, which asks for the new password.
+
 **Backups.** The database holds every coin balance. Copy a dump off the server regularly, for example daily from cron:
 
 ```
