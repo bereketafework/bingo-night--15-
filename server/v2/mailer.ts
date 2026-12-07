@@ -6,21 +6,65 @@ import nodemailer, { type Transporter } from 'nodemailer';
 
 let transporter: Transporter | null | undefined;
 
+/** The SSL port most providers (Gmail included) also accept, used when the configured port is blocked. */
+const SSL_PORT = 465;
+
+const smtpPort = () => Number(process.env.SMTP_PORT) || 587;
+
+function buildTransport(port: number, secure: boolean): Transporter {
+  return nodemailer.createTransport({
+    host: process.env.SMTP_HOST,
+    port,
+    secure,
+    auth: process.env.SMTP_USER ? { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS ?? '' } : undefined,
+    // Fail in seconds, not minutes, when the server cannot be reached (a blocked
+    // port), so a player asking for a link gets an answer instead of a hang.
+    connectionTimeout: 10_000,
+    greetingTimeout: 10_000,
+    socketTimeout: 30_000,
+  });
+}
+
 function getTransporter(): Transporter | null {
   if (transporter !== undefined) return transporter;
-  const host = process.env.SMTP_HOST;
-  if (!host) {
+  if (!process.env.SMTP_HOST) {
     transporter = null;
     return null;
   }
-  const port = Number(process.env.SMTP_PORT) || 587;
-  transporter = nodemailer.createTransport({
-    host,
-    port,
-    secure: process.env.SMTP_SECURE ? process.env.SMTP_SECURE === 'true' : port === 465,
-    auth: process.env.SMTP_USER ? { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS ?? '' } : undefined,
-  });
+  const port = smtpPort();
+  transporter = buildTransport(port, process.env.SMTP_SECURE ? process.env.SMTP_SECURE === 'true' : port === SSL_PORT);
   return transporter;
+}
+
+const CONNECTION_CODES = new Set(['ETIMEDOUT', 'ECONNREFUSED', 'ECONNRESET', 'EHOSTUNREACH', 'ENETUNREACH', 'EAI_AGAIN', 'ENOTFOUND']);
+
+/** Node reports a failed dual-stack connect as an AggregateError with an empty message: look inside. */
+function errorCode(err: any): string | undefined {
+  return err?.code ?? (Array.isArray(err?.errors) ? err.errors.find((e: any) => e?.code)?.code : undefined);
+}
+
+/** Could not reach the mail server at all (as opposed to being refused at login). */
+const isConnectionFailure = (err: any) => err?.command === 'CONN' || CONNECTION_CODES.has(errorCode(err) ?? '');
+
+/** A readable reason, also for errors whose message is empty. */
+function describeMailError(err: any): string {
+  const inner: any[] = Array.isArray(err?.errors) ? err.errors : [];
+  const message = String(err?.message ?? '').trim() || inner.map((e) => String(e?.message ?? '').trim()).filter(Boolean).join('; ');
+  const code = errorCode(err);
+  let text = message || 'no details given';
+  if (code && !text.includes(code)) text += ` (${code})`;
+  if (err?.response) text += ` - the server said: ${String(err.response).trim()}`;
+  return text;
+}
+
+function mailHint(err: any, port: number): string {
+  if (isConnectionFailure(err)) {
+    return `The network or a firewall may be blocking port ${port}${port === SSL_PORT ? '' : `; try SMTP_PORT=${SSL_PORT}`}.`;
+  }
+  if (err?.code === 'EAUTH' || err?.responseCode === 535) {
+    return 'Check SMTP_USER and SMTP_PASS (Gmail needs an App Password, not the account password).';
+  }
+  return 'Check the SMTP_* settings.';
 }
 
 export const isEmailConfigured = () => Boolean(process.env.SMTP_HOST);
@@ -40,11 +84,29 @@ export async function reportEmailStatus(): Promise<void> {
     console.warn('Email: SMTP is not configured, so players cannot confirm emails or sign in by link. Set SMTP_HOST (see .env.example).');
     return;
   }
+  const host = process.env.SMTP_HOST;
+  const port = smtpPort();
   try {
     await getTransporter()!.verify();
-    console.log(`Email: SMTP ready (${process.env.SMTP_HOST}:${Number(process.env.SMTP_PORT) || 587}).`);
+    console.log(`Email: SMTP ready (${host}:${port}).`);
   } catch (err) {
-    console.error(`Email: cannot use SMTP server ${process.env.SMTP_HOST} - ${(err as Error).message}. Check the SMTP_* settings.`);
+    // Many networks block the submission port 587. If the SSL port answers, use it
+    // (unless SMTP_SECURE pins the mode) and say how to make that permanent.
+    if (isConnectionFailure(err) && port !== SSL_PORT && !process.env.SMTP_SECURE) {
+      const fallback = buildTransport(SSL_PORT, true);
+      try {
+        await fallback.verify();
+        transporter = fallback;
+        console.warn(
+          `Email: cannot reach ${host}:${port} (${describeMailError(err)}) - this network probably blocks that port. ` +
+            `Using ${host}:${SSL_PORT} (SSL) instead, which works. Set SMTP_PORT=${SSL_PORT} to skip this check.`,
+        );
+        return;
+      } catch {
+        // Fall through and report the original problem.
+      }
+    }
+    console.error(`Email: cannot use SMTP server ${host}:${port} - ${describeMailError(err)}. ${mailHint(err, port)}`);
   }
 }
 
