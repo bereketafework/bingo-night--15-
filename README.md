@@ -262,6 +262,14 @@ Version 2 player sessions are random tokens stored hashed on the server (30 days
 
 Version 2 keeps its game state in the database and runs one game engine per server process, so run a single app instance (as the Docker setup does). Running games resume after a restart.
 
+## When something goes wrong
+
+- **No internet, or the server is down.** A page opened or reloaded in that state shows a Night Games page (English and Amharic) instead of the browser's error. It keeps checking and opens the app by itself when the server answers. This page comes from a service worker, which browsers allow only on `https://` and `localhost`, so a plain-HTTP LAN address shows the browser's own error instead. Inside the open app, a banner says when you are offline or the server is not answering, and when you are back.
+- **Accidental reloads.** Pull-to-refresh and double-tap zoom are off. While you are in a running Bingo game, a live Dama match, or hosting or playing a v1 game, the browser asks before reloading or closing the tab. Games run on the server, so after a reload you are back in your game; manual Bingo marks are kept for that tab.
+- **Flaky network.** Requests time out instead of hanging. Reads, and coin requests that carry an idempotency key, retry by themselves, and the game socket reconnects with backoff.
+- **Server problems.** If PostgreSQL is unreachable, the API answers `503` ("try again") rather than a generic error, and players are never signed out because of it. Stray errors in background tasks are logged without stopping the server. A crash shuts down cleanly and exits, so Docker (`restart: unless-stopped`) starts it again and games resume.
+- **Health check.** `GET /api/health` answers `200 {"ok":true,"db":"up"}`, or `503` when the database cannot be reached. Point an uptime monitor at it.
+
 ## Deploying to Vercel
 
 `api/index.ts` serves the API as a serverless function. Set `DATABASE_URL` and `SESSION_SECRET` in the project's environment variables. Serverless functions cannot hold WebSockets, so multiplayer signalling uses the public PeerJS cloud there, and only version 1 is available.

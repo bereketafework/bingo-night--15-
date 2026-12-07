@@ -30,6 +30,13 @@ import type {
 import type { CreateDamaMatchInput, DamaHistoryItem, DamaMatchView, DamaSnapshot, DamaTakeBackChoice } from '../shared/dama/match';
 import type { DamaAction } from '../shared/dama/rules';
 import { clearSession as clearStaffSession, loadSession as loadStaffSession } from '../../services/api';
+import {
+  RequestTimeoutError,
+  fetchWithTimeout,
+  isServerDownStatus,
+  reportServerFailure,
+  reportServerOk,
+} from '../../components/connectivity';
 import type { BingoCard } from '../../types';
 
 // --- Player session storage ---
@@ -87,23 +94,60 @@ export const onStaffUnauthorized = (handler: (() => void) | null) => {
   staffUnauthorized = handler;
 };
 
-async function call<T>(path: string, options: { method?: string; body?: unknown; auth?: AuthKind; base?: string } = {}): Promise<T> {
+interface CallOptions {
+  method?: string;
+  body?: unknown;
+  auth?: AuthKind;
+  base?: string;
+  /** Give up after this long (default 20 s), so a hung server never leaves a spinner turning. */
+  timeoutMs?: number;
+  /**
+   * Safe to send again when the first try may not have arrived: reads, and writes
+   * the server applies once (an idempotency key). These retry by themselves.
+   */
+  idempotent?: boolean;
+}
+
+/** Errors worth one more try: the request may never have reached the server. */
+const TRANSIENT = new Set(['NETWORK', 'TIMEOUT', 'SERVER_DOWN']);
+const RETRY_DELAYS_MS = [600, 1800];
+const DEFAULT_TIMEOUT_MS = 20_000;
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function callOnce<T>(path: string, options: CallOptions): Promise<T> {
   const auth = options.auth ?? 'player';
   const token = auth === 'player' ? loadPlayerToken() : auth === 'staff' ? loadStaffSession()?.token : null;
   let response: Response;
   try {
-    response = await fetch(`${options.base ?? '/api/v2'}${path}`, {
-      method: options.method ?? 'GET',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    response = await fetchWithTimeout(
+      `${options.base ?? '/api/v2'}${path}`,
+      {
+        method: options.method ?? 'GET',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: options.body === undefined ? undefined : JSON.stringify(options.body),
       },
-      body: options.body === undefined ? undefined : JSON.stringify(options.body),
-    });
-  } catch {
+      options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+    );
+  } catch (err) {
+    reportServerFailure();
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      throw new V2ApiError("You're offline. Check your internet connection.", 0, 'OFFLINE');
+    }
+    if (err instanceof RequestTimeoutError) throw new V2ApiError('The server took too long to answer. Try again.', 0, 'TIMEOUT');
     throw new V2ApiError('Cannot reach the server. Check your connection.', 0, 'NETWORK');
   }
   const data = await response.json().catch(() => ({}));
+  // A proxy's "bad gateway" page, or our server saying it cannot work right now
+  // (database unreachable): either way the game server is effectively down.
+  if (isServerDownStatus(response.status) && (!data?.code || data.code === 'SERVICE_UNAVAILABLE')) {
+    reportServerFailure();
+    throw new V2ApiError('The game server is not responding right now. Try again in a moment.', response.status, 'SERVER_DOWN');
+  }
+  reportServerOk();
   if (response.status === 401 && token) {
     if (auth === 'player') {
       clearPlayerToken();
@@ -113,9 +157,31 @@ async function call<T>(path: string, options: { method?: string; body?: unknown;
       staffUnauthorized?.();
     }
   }
-  if (!response.ok) throw new V2ApiError(data?.error || `Request failed (${response.status})`, response.status, data?.code, data?.details);
+  if (!response.ok) {
+    if (response.status >= 500 && !data?.code) {
+      throw new V2ApiError('Something went wrong on the server. Please try again.', response.status, 'INTERNAL');
+    }
+    throw new V2ApiError(data?.error || `Request failed (${response.status})`, response.status, data?.code, data?.details);
+  }
   return data as T;
 }
+
+async function call<T>(path: string, options: CallOptions = {}): Promise<T> {
+  const retryable = (options.method ?? 'GET') === 'GET' || options.idempotent === true;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await callOnce<T>(path, options);
+    } catch (err) {
+      const transient = err instanceof V2ApiError && !!err.code && TRANSIENT.has(err.code);
+      if (!retryable || !transient || attempt >= RETRY_DELAYS_MS.length) throw err;
+      await sleep(RETRY_DELAYS_MS[attempt]);
+    }
+  }
+}
+
+/** Network-level failures (offline, no answer, server down), as opposed to the server saying no. */
+export const isConnectionError = (err: unknown) =>
+  err instanceof V2ApiError && (err.code === 'OFFLINE' || (!!err.code && TRANSIENT.has(err.code)));
 
 const enc = encodeURIComponent;
 const query = (params: Record<string, unknown>) => {
@@ -178,10 +244,11 @@ export const playerApi = {
   wallet: () => call<WalletBalances>('/wallet'),
   movements: (cursor?: string | null) => call<Paged<WalletMovement>>(`/wallet/movements${query({ cursor })}`),
   requests: () => call<CoinRequest[]>('/wallet/requests'),
+  // The idempotency key makes a resend create the request once, so these retry on a flaky network.
   requestPurchase: (input: { amount: number; paymentReference?: string; note?: string; idempotencyKey: string }) =>
-    call<CoinRequest>('/wallet/purchase-requests', { method: 'POST', body: input }),
+    call<CoinRequest>('/wallet/purchase-requests', { method: 'POST', body: input, idempotent: true }),
   requestReturn: (input: { amount: number; note?: string; idempotencyKey: string }) =>
-    call<CoinRequest>('/wallet/return-requests', { method: 'POST', body: input }),
+    call<CoinRequest>('/wallet/return-requests', { method: 'POST', body: input, idempotent: true }),
   cancelRequest: (id: string) => call<CoinRequest>(`/wallet/requests/${enc(id)}/cancel`, { method: 'POST' }),
 
   hubs: (stake?: number | 'all') => call<HubSummary[]>(`/hubs${query({ stake })}`),
@@ -237,7 +304,8 @@ export const damaApi = {
 
 // --- Admin API (staff session) ---
 
-const staff = <T,>(path: string, options: { method?: string; body?: unknown } = {}) => call<T>(path, { ...options, auth: 'staff' });
+const staff = <T,>(path: string, options: { method?: string; body?: unknown; timeoutMs?: number } = {}) =>
+  call<T>(path, { ...options, auth: 'staff' });
 
 export const adminApi = {
   overview: () => staff<AdminOverview>('/admin/overview'),
@@ -264,7 +332,8 @@ export const adminApi = {
 
   ledger: (filter: { type?: string; playerId?: string; hubId?: string; cursor?: string | null; from?: string; to?: string } = {}) =>
     staff<Paged<LedgerTxView>>(`/admin/ledger${query(filter)}`),
-  verifyLedger: () => staff<IntegrityReport>('/admin/ledger/verify', { method: 'POST' }),
+  // Re-checks every transaction: allow far longer than an ordinary request.
+  verifyLedger: () => staff<IntegrityReport>('/admin/ledger/verify', { method: 'POST', timeoutMs: 180_000 }),
   mintToVault: (amount: number, reason: string) => staff<{ txId: number }>('/admin/vault/mint', { method: 'POST', body: { amount, reason } }),
 
   config: () => staff<ConfigResponse>('/admin/config'),

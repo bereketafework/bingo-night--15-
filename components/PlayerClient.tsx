@@ -5,7 +5,7 @@ import { PATTERN_TEXT } from '../constants';
 import { cancelSpeech, checkWin, generateBingoCard, initialMarks, isValidCard, marksFromCalls, speak } from '../services/gameLogic';
 import { getPeerOptions, hostPeerId } from '../services/peer';
 import { useLanguage } from '../contexts/LanguageContext';
-import { usePersistentState, useRefState } from '../hooks';
+import { useLeaveGuard, usePersistentState, useRefState } from '../hooks';
 import { useToast } from './Toast';
 import BingoCardView from './BingoCard';
 import BingoModal from './BingoModal';
@@ -78,6 +78,9 @@ const PlayerClient: React.FC<{ onSwitchToManager: () => void }> = ({ onSwitchToM
 
   const currentNumber = calledNumbers.length ? calledNumbers[calledNumbers.length - 1] : null;
   const isManualMarking = gameSettings?.markingMode === 'MANUAL';
+
+  // Connected to a host: a reload drops this player out of the game, so the browser asks first.
+  useLeaveGuard(joinedGameId !== null && !hostLeft && !result);
 
   const newCardOptions = () => {
     const previous = readLastCard();

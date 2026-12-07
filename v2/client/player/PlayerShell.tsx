@@ -17,7 +17,8 @@ import Profile from './Profile';
 import InvitesList from './InvitesList';
 import MyCards from './cards/MyCards';
 import { savedCardsStore } from './cards/savedCardsStore';
-import { usePersistentState } from '../../../hooks';
+import { useLeaveGuard, usePersistentState } from '../../../hooks';
+import AppErrorBoundary from '../../../components/AppErrorBoundary';
 import GameSwitcher, { type GameKind } from './GameSwitcher';
 import DamaChallenges from './dama/DamaChallenges';
 import { CapDefs } from './dama/Cap';
@@ -75,6 +76,11 @@ const PlayerShell: React.FC<{ onLogout: () => Promise<void> }> = ({ onLogout }) 
 
   const actionable = invites.filter((i) => (i.kind === 'invite' && i.playerId === player?.id) || (i.kind === 'request' && i.playerId !== player?.id));
   const inLiveHub = currentHub && (currentHub.status === 'waiting' || currentHub.status === 'running');
+  // Ask before a reload or closing the tab drops me out of a game in play: numbers keep
+  // being called and Dama clocks keep running while the page loads again.
+  const playingBingo = currentHub?.status === 'running' && currentHub.me?.status === 'active';
+  const playingDama = damaMatch?.status === 'active' && !!damaMatch.me;
+  useLeaveGuard(playingBingo || playingDama);
   const bell = actionable.length + dama.challenges.length;
   const liveHere = game === 'dama' ? !!damaLiveId : !!inLiveHub;
   const tabLabel = (item: Tab) =>
@@ -164,22 +170,25 @@ const PlayerShell: React.FC<{ onLogout: () => Promise<void> }> = ({ onLogout }) 
         {!ready ? (
           <CoinLoader size="lg" className="py-24" label={t('player.shell.connecting')} />
         ) : (
-          <div key={tab} className="animate-fade-in">
-            {tab === 'play' &&
-              (game === 'dama' ? (
-                <Suspense fallback={<CoinLoader size="lg" className="py-24" label={t('player.shell.connecting')} />}>
-                  <DamaHome />
-                </Suspense>
-              ) : currentHub ? (
-                <HubRoom hub={currentHub} />
-              ) : (
-                <Lobby onOpenWallet={() => setTab('wallet')} />
-              ))}
-            {tab === 'cards' && <MyCards />}
-            {tab === 'wallet' && <Wallet />}
-            {tab === 'history' && <History game={game} />}
-            {tab === 'profile' && <Profile onLogout={() => setConfirmLogout(true)} />}
-          </div>
+          // A crash in one tab shows a card there; the header and navigation keep working.
+          <AppErrorBoundary inline resetKey={`${tab}:${game}`}>
+            <div key={tab} className="animate-fade-in">
+              {tab === 'play' &&
+                (game === 'dama' ? (
+                  <Suspense fallback={<CoinLoader size="lg" className="py-24" label={t('player.shell.connecting')} />}>
+                    <DamaHome />
+                  </Suspense>
+                ) : currentHub ? (
+                  <HubRoom hub={currentHub} />
+                ) : (
+                  <Lobby onOpenWallet={() => setTab('wallet')} />
+                ))}
+              {tab === 'cards' && <MyCards />}
+              {tab === 'wallet' && <Wallet />}
+              {tab === 'history' && <History game={game} />}
+              {tab === 'profile' && <Profile onLogout={() => setConfirmLogout(true)} />}
+            </div>
+          </AppErrorBoundary>
         )}
       </main>
 

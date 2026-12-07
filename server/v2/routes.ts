@@ -7,6 +7,7 @@ import type { SessionUser } from '../auth';
 import { authenticateStaff, requireStaffRole } from '../staffAuth';
 import { getAppConfig, isV2Active, registerVersionSwitchHooks } from '../appVersion';
 import { isDbConfigured, pool } from './db';
+import { describeDbError, isDbConnectionError } from '../db';
 import { AppError, unauthorized } from './errors';
 import { ensureV2Schema } from './schema';
 import { startEngine } from './engine';
@@ -372,6 +373,14 @@ v2Router.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
   }
   if (err?.type === 'entity.parse.failed') {
     return res.status(400).json({ error: 'Invalid JSON body.', code: 'INVALID_JSON' });
+  }
+  if (isDbConnectionError(err)) {
+    // Not a bug in the request: the database is down or restarting. Clients show
+    // "server not responding" and retry; nothing was changed (transactions roll back).
+    console.error(`[v2] Database unavailable: ${describeDbError(err)}`);
+    return res
+      .status(503)
+      .json({ error: 'The game server is having trouble right now. Please try again shortly.', code: 'SERVICE_UNAVAILABLE' });
   }
   console.error('[v2] Unhandled error:', err);
   res.status(500).json({ error: 'Something went wrong on the server. Please try again.', code: 'INTERNAL' });

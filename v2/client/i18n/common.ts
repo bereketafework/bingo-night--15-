@@ -90,6 +90,10 @@ export const common: DictionaryPair = {
 
     // Errors (by server code)
     'error.NETWORK': 'Cannot reach the server. Check your connection.',
+    'error.OFFLINE': "You're offline. Check your internet connection and try again.",
+    'error.TIMEOUT': 'The server took too long to answer. Try again.',
+    'error.SERVER_DOWN': 'The game server is not responding right now. Try again in a moment. Your coins are safe.',
+    'error.INTERNAL': 'Something went wrong on the server. Please try again.',
     'error.RATE_LIMITED': 'Too many attempts. Please wait a moment and try again.',
     'error.UNAUTHORIZED': 'Please sign in again.',
     'error.FORBIDDEN': 'You do not have permission to do that.',
@@ -231,6 +235,10 @@ export const common: DictionaryPair = {
     'cancel_reason.cancelled_by_admin': 'በአስተዳዳሪ ተሰርዟል',
 
     'error.NETWORK': 'አገልጋዩን ማግኘት አልተቻለም። ግንኙነትዎን ያረጋግጡ።',
+    'error.OFFLINE': 'ከኢንተርኔት ጋር አልተገናኙም። ግንኙነትዎን አረጋግጠው እንደገና ይሞክሩ።',
+    'error.TIMEOUT': 'አገልጋዩ ምላሽ ለመስጠት በጣም ዘገየ። እንደገና ይሞክሩ።',
+    'error.SERVER_DOWN': 'የጨዋታው አገልጋይ አሁን ምላሽ እየሰጠ አይደለም። ትንሽ ቆይተው ይሞክሩ። ሳንቲሞችዎ በደህና ተቀምጠዋል።',
+    'error.INTERNAL': 'በአገልጋዩ ላይ ችግር ተፈጥሯል። እባክዎ እንደገና ይሞክሩ።',
     'error.RATE_LIMITED': 'በጣም ብዙ ሙከራዎች። ትንሽ ቆይተው እንደገና ይሞክሩ።',
     'error.UNAUTHORIZED': 'እባክዎ እንደገና ይግቡ።',
     'error.FORBIDDEN': 'ይህን ለማድረግ ፈቃድ የለዎትም።',

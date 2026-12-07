@@ -14,6 +14,7 @@ import type {
   ServerMessage,
   WalletBalances,
 } from '../shared/types';
+import { getConnectivity, reportServerFailure, reportServerOk, subscribeConnectivity } from '../../components/connectivity';
 
 export type ConnectionStatus = 'connecting' | 'open' | 'reconnecting';
 export type SessionEndReason = 'logout' | 'suspended' | 'revoked' | 'version_switched';
@@ -241,7 +242,10 @@ export const V2RealtimeProvider: React.FC<{
           endedRef.current(message.reason);
           return;
         }
-        if (message.type === 'hello') attempt = 0;
+        if (message.type === 'hello') {
+          attempt = 0;
+          reportServerOk();
+        }
         dispatch({ type: 'message', message });
       };
       socket.onclose = (event) => {
@@ -254,6 +258,8 @@ export const V2RealtimeProvider: React.FC<{
         const delay = RECONNECT_DELAYS[Math.min(attempt, RECONNECT_DELAYS.length - 1)];
         attempt++;
         dispatch({ type: 'status', status: 'reconnecting' });
+        // Lost the line: let the connection banner find out whether the server is down.
+        reportServerFailure();
         reconnectTimer = window.setTimeout(connect, delay);
       };
     };
@@ -269,6 +275,14 @@ export const V2RealtimeProvider: React.FC<{
     };
     window.addEventListener('online', wake);
     document.addEventListener('visibilitychange', wake);
+    // ...and as soon as a health check finds the server back, without waiting out the backoff.
+    let wasReachable = true;
+    const stopWatching = subscribeConnectivity(() => {
+      const { online, server } = getConnectivity();
+      const reachable = online && server === 'up';
+      if (reachable && !wasReachable) wake();
+      wasReachable = reachable;
+    });
 
     // Estimate the server clock once, from the Date header (countdowns use it).
     fetch('/api/app-config', { method: 'HEAD' })
@@ -284,6 +298,7 @@ export const V2RealtimeProvider: React.FC<{
       window.clearInterval(pingTimer);
       window.removeEventListener('online', wake);
       document.removeEventListener('visibilitychange', wake);
+      stopWatching();
       socket?.close(1000, 'bye');
     };
   }, [token]);

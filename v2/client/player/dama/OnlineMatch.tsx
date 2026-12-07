@@ -18,7 +18,7 @@ import {
 import { BackArrowIcon, CheckIcon, CopyIcon, VolumeOffIcon, VolumeUpIcon } from '../../../../components/icons';
 import { Badge, Button, ConfirmDialog, IconButton, Panel } from '../../../../components/ui';
 import { CoinAmount, CoinIcon } from '../../components/Coin';
-import { damaApi } from '../../api';
+import { damaApi, isConnectionError } from '../../api';
 import { useV2Text } from '../../i18n';
 import { useCountdown, useV2 } from '../../realtime';
 import { formatClock, useAction, useCopy } from '../shared';
@@ -204,8 +204,10 @@ const OnlineGame: React.FC<{ match: DamaMatchView }> = ({ match }) => {
     run(
       'move',
       async () => setDamaMatch(await damaApi.play(match.id, ply, action)),
-      () => {
+      (err) => {
         setPending(null);
+        // The move may have arrived even though the answer did not: show what the server has.
+        if (isConnectionError(err)) damaApi.get(match.id).then(setDamaMatch, () => {});
         return false;
       },
     );

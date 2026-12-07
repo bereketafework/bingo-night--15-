@@ -1,4 +1,5 @@
 import { User, GameAuditLog, FilterPeriod, UserRole, WinningPattern } from '../types';
+import { isServerDownStatus, reportServerFailure, reportServerOk } from '../components/connectivity';
 
 // --- Session storage ---
 
@@ -61,10 +62,17 @@ async function request<T>(path: string, options: { method?: string; body?: unkno
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
     });
   } catch {
-    throw new ApiError('Cannot reach the server. Check your connection.', 0);
+    reportServerFailure();
+    throw new ApiError(
+      navigator.onLine === false ? "You're offline. Check your internet connection." : 'Cannot reach the server. Check your connection.',
+      0,
+    );
   }
 
   const data = await response.json().catch(() => ({}));
+  // Tell the connection banner whether the server answered (a proxy's 502/503/504 means it did not).
+  if (isServerDownStatus(response.status) && !(data as { code?: string })?.code) reportServerFailure();
+  else reportServerOk();
   if (response.status === 401 && session) {
     clearSession();
     unauthorizedHandler?.();

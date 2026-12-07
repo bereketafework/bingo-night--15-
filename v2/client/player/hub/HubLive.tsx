@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { HubDetail } from '../../../shared/types';
 import { initialMarks, marksFromCalls, speak } from '../../../../services/gameLogic';
-import { usePersistentState } from '../../../../hooks';
+import { usePersistentState, useSessionState } from '../../../../hooks';
 import { CallPanel, NumberBoard } from '../../../../components/NumberBoard';
 import { GridIcon, VolumeOffIcon, VolumeUpIcon } from '../../../../components/icons';
 import { Badge, Button, IconButton, Panel, SegmentedControl, cx } from '../../../../components/ui';
@@ -18,7 +18,8 @@ const HubLive: React.FC<{ hub: HubDetail }> = ({ hub }) => {
   const { player, clockOffset } = useV2();
   const [muted, setMuted] = usePersistentState('bingo_v2_muted', false);
   const [autoMark, setAutoMark] = usePersistentState('bingo_v2_auto_mark', true);
-  const [manualMarks, setManualMarks] = useState<boolean[][]>(initialMarks);
+  // Kept for this tab, so an accidental reload does not wipe the marks made by hand.
+  const [manualMarks, setManualMarks] = useSessionState<boolean[][]>(`bingo_v2_marks:${hub.id}`, initialMarks);
   const [showBoard, setShowBoard] = useState(true);
 
   const called = hub.called;

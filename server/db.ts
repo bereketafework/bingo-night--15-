@@ -48,7 +48,12 @@ let pool: pg.Pool | null = null;
 
 function db(): pg.Pool {
   if (!pool) {
-    pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+    pool = new pg.Pool({
+      connectionString: process.env.DATABASE_URL,
+      // Without a limit a request waits forever when PostgreSQL cannot be reached;
+      // failing after a while lets players see "server not responding" and retry.
+      connectionTimeoutMillis: 10_000,
+    });
     pool.on("error", (err) =>
       console.error("Unexpected PostgreSQL client error:", err.message),
     );
@@ -62,6 +67,27 @@ export const getPool = (): pg.Pool => db();
 export async function closeDatabase(): Promise<void> {
   await pool?.end();
   pool = null;
+}
+
+const CONNECTION_ERROR_CODES = new Set([
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "ETIMEDOUT",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "EHOSTUNREACH",
+  "57P01", // admin_shutdown
+  "57P02", // crash_shutdown
+  "57P03", // cannot_connect_now (starting up)
+  "53300", // too_many_connections
+]);
+
+/** The database could not be reached (down, restarting, overloaded), as opposed to a bad query. */
+export function isDbConnectionError(err: any): boolean {
+  if (!err) return false;
+  if (CONNECTION_ERROR_CODES.has(err.code) || String(err.code ?? "").startsWith("08")) return true;
+  const message = String(err.message ?? "");
+  return /Connection terminated|timeout exceeded when trying to connect|Client has encountered a connection error/i.test(message);
 }
 
 /** Turns common connection failures into an actionable message. */

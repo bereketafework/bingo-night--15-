@@ -62,9 +62,14 @@
 @layer base {
   html {
     color-scheme: dark;
+    /* No pull-to-refresh: a swipe down at the top of a game must not reload the page. */
+    overscroll-behavior-y: none;
+    /* Fast taps (marking a card, moving a piece) never zoom; pinch zoom still works. */
+    touch-action: manipulation;
   }
 
   body {
+    overscroll-behavior-y: none;
     min-height: 100dvh;
     background-color: var(--color-gray-950);
     background-image:

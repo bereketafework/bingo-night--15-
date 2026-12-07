@@ -298,6 +298,9 @@ async function sendHello(client: Client, playerId: string): Promise<void> {
   });
 }
 
+/** WebSocket close code 1013 "Try Again Later": a temporary server problem. */
+const TRY_AGAIN_LATER = 1013;
+
 async function onMessage(client: Client, raw: WebSocket.RawData): Promise<void> {
   client.messages++;
   if (client.messages > MAX_MESSAGES_PER_HEARTBEAT) {
@@ -321,7 +324,17 @@ async function onMessage(client: Client, raw: WebSocket.RawData): Promise<void> 
     client.ws.close(4002, 'version_switched');
     return;
   }
-  const session = await authenticateSession(message.token);
+  let session: Awaited<ReturnType<typeof authenticateSession>>;
+  try {
+    session = await authenticateSession(message.token);
+  } catch (err) {
+    // The database could not be asked (down or restarting): not the player's fault.
+    // "Try again later" makes the app reconnect, where letting the auth timer close
+    // the socket (4001) would sign the player out.
+    log('session check failed, asking the client to retry', err);
+    client.ws.close(TRY_AGAIN_LATER, 'try again later');
+    return;
+  }
   if (!session) {
     send(client, { type: 'session_ended', reason: 'revoked' });
     client.ws.close(4001, 'unauthorized');
@@ -330,7 +343,13 @@ async function onMessage(client: Client, raw: WebSocket.RawData): Promise<void> 
   if (client.ws.readyState !== WebSocket.OPEN) return;
   client.token = message.token;
   register(client, session.id);
-  await sendHello(client, session.id);
+  try {
+    await sendHello(client, session.id);
+  } catch (err) {
+    // Without the snapshot the app would wait forever: close so it reconnects and asks again.
+    log('snapshot failed, asking the client to retry', err);
+    client.ws.close(TRY_AGAIN_LATER, 'try again later');
+  }
 }
 
 export function createRealtime() {
