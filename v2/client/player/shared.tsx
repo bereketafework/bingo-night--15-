@@ -32,12 +32,13 @@ export function useAction() {
   const toast = useToast();
   const { errorText } = useV2Text();
   const mounted = useRef(true);
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    // Set again on mount: StrictMode runs effects twice (mount, cleanup, mount).
+    mounted.current = true;
+    return () => {
       mounted.current = false;
-    },
-    [],
-  );
+    };
+  }, []);
 
   const run = useCallback(
     async <T,>(key: string, fn: () => Promise<T>, onError?: (err: unknown) => boolean | void): Promise<T | undefined> => {

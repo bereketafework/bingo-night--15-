@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#030712" />
+    <meta name="robots" content="noindex" />
+    <title>Night Games</title>
+    <link rel="icon" type="image/svg+xml" href='data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" rx="24" fill="%23111827"></rect><circle cx="50" cy="50" r="34" fill="%23fbbf24"></circle><path transform="translate(27 27) scale(1.9)" fill="%23111827" d="M9.528 1.718a.75.75 0 0 1 .162.819A8.97 8.97 0 0 0 9 6a9 9 0 0 0 9 9 8.97 8.97 0 0 0 3.463-.69.75.75 0 0 1 .981.98 10.503 10.503 0 0 1-9.694 6.46c-5.799 0-10.5-4.7-10.5-10.5 0-4.368 2.667-8.112 6.46-9.694a.75.75 0 0 1 .818.162Z"></path></svg>' />
+    <!--
+      Shown by the service worker (sw.js) when a page cannot load: no internet, or
+      the game server is down. Everything is inline because nothing else can load.
+      It keeps checking /api/health and opens the app again as soon as it answers.
+      The words match components/statusText.ts.
+    -->
+    <style>
+      :root {
+        color-scheme: dark;
+        --sans: "Poppins", "Noto Sans Ethiopic", "Nyala", "Ebrima", "Kefa", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+        --display: "Inter", "Noto Sans Ethiopic", "Nyala", "Ebrima", "Kefa", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      }
+      * { box-sizing: border-box; }
+      html { overscroll-behavior-y: none; touch-action: manipulation; }
+      body {
+        margin: 0;
+        min-height: 100dvh;
+        display: flex;
+        flex-direction: column;
+        overscroll-behavior-y: none;
+        background-color: #030712;
+        background-image:
+          radial-gradient(70rem 40rem at 50% -12rem, rgb(251 191 36 / 0.09), transparent 70%),
+          radial-gradient(50rem 30rem at 110% 110%, rgb(56 189 248 / 0.05), transparent 70%);
+        background-attachment: fixed;
+        color: #f3f4f6;
+        font-family: var(--sans);
+        -webkit-font-smoothing: antialiased;
+      }
+      button { font: inherit; }
+      :focus-visible { outline: 2px solid #fbbf24; outline-offset: 2px; }
+
+      header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px; }
+      @media (min-width: 640px) { header { padding: 16px 24px; } }
+      .brand { display: flex; align-items: center; gap: 10px; min-width: 0; font-family: var(--display); font-size: 18px; font-weight: 800; letter-spacing: -0.01em; color: #fff; }
+      .mark {
+        flex: none; width: 36px; height: 36px; border-radius: 999px; display: grid; place-items: center;
+        background: linear-gradient(135deg, #fcd34d, #f59e0b); color: #030712;
+        box-shadow: 0 10px 15px -3px rgb(245 158 11 / 0.3), 0 0 0 2px rgb(253 230 138 / 0.4);
+      }
+      .mark svg { width: 58%; height: 58%; }
+      .lang { display: flex; padding: 2px; border-radius: 8px; background: rgb(0 0 0 / 0.3); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.1); }
+      .lang button { height: 28px; min-width: 36px; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; color: #9ca3af; font-size: 13px; font-weight: 600; cursor: pointer; }
+      .lang button:hover { color: #e5e7eb; }
+      .lang button[aria-checked="true"] { background: rgb(255 255 255 / 0.15); color: #fff; }
+
+      main { flex: 1; display: flex; align-items: center; justify-content: center; padding: 16px 16px 64px; }
+      .card { width: 100%; max-width: 28rem; text-align: center; animation: rise 0.3s ease-out both; }
+
+      .halo { position: relative; width: 144px; height: 144px; margin: 0 auto; display: grid; place-items: center; }
+      .halo .ping { position: absolute; inset: 0; border-radius: 999px; opacity: 0.2; animation: ping 2.6s cubic-bezier(0, 0, 0.2, 1) infinite; }
+      .halo .ring { position: absolute; inset: 12px; border-radius: 999px; }
+      .halo svg { position: relative; }
+      .tone-rose .ping { background: #fb7185; }
+      .tone-rose .ring { background: rgb(251 113 133 / 0.1); box-shadow: inset 0 0 0 1px rgb(251 113 133 / 0.3); }
+      .tone-amber .ping { background: #fbbf24; }
+      .tone-amber .ring { background: rgb(251 191 36 / 0.1); box-shadow: inset 0 0 0 1px rgb(251 191 36 / 0.3); }
+
+      h1 { margin: 24px 0 0; font-family: var(--display); font-size: clamp(24px, 6vw, 30px); line-height: 1.2; font-weight: 800; color: #fff; text-wrap: balance; }
+      .body { margin: 8px auto 0; max-width: 24rem; color: #9ca3af; line-height: 1.6; text-wrap: pretty; }
+      .tips { list-style: none; margin: 20px auto 0; padding: 16px; max-width: 24rem; text-align: left; font-size: 14px; line-height: 1.5; color: #d1d5db; background: rgb(255 255 255 / 0.03); border-radius: 16px; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.1); }
+      .tips li { display: flex; gap: 10px; }
+      .tips li + li { margin-top: 8px; }
+      .tips li::before { content: ""; flex: none; width: 6px; height: 6px; margin-top: 8px; border-radius: 999px; background: #fbbf24; }
+      .safe { display: inline-flex; align-items: center; gap: 8px; margin-top: 16px; font-size: 14px; color: rgb(110 231 183 / 0.9); }
+      .safe svg { flex: none; width: 16px; height: 16px; }
+
+      .actions { margin-top: 28px; display: flex; flex-direction: column; align-items: center; gap: 12px; }
+      .primary {
+        height: 48px; min-width: 192px; padding: 0 20px; border: 0; border-radius: 12px; display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+        background: #fbbf24; color: #030712; font-size: 16px; font-weight: 600; cursor: pointer; box-shadow: 0 10px 15px -3px rgb(245 158 11 / 0.15); transition: background 0.15s;
+      }
+      .primary:hover { background: #fcd34d; }
+      .primary:disabled { opacity: 0.6; cursor: default; }
+      .status { display: flex; align-items: center; gap: 8px; min-height: 18px; font-size: 12px; color: #6b7280; }
+      .spin { width: 14px; height: 14px; flex: none; animation: spin 1s linear infinite; }
+      [hidden] { display: none !important; }
+
+      @keyframes ping { 75%, 100% { transform: scale(2); opacity: 0; } }
+      @keyframes spin { to { transform: rotate(360deg); } }
+      @keyframes rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+      @media (prefers-reduced-motion: reduce) { .ping, .card, .spin { animation: none !important; } }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <span class="mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M9.528 1.718a.75.75 0 0 1 .162.819A8.97 8.97 0 0 0 9 6a9 9 0 0 0 9 9 8.97 8.97 0 0 0 3.463-.69.75.75 0 0 1 .981.98 10.503 10.503 0 0 1-9.694 6.46c-5.799 0-10.5-4.7-10.5-10.5 0-4.368 2.667-8.112 6.46-9.694a.75.75 0 0 1 .818.162Z" /></svg>
+        </span>
+        <span data-text="app_name">Night Games</span>
+      </div>
+      <div class="lang" role="radiogroup" aria-label="Language">
+        <button type="button" role="radio" data-lang="en" aria-label="English" title="English">EN</button>
+        <button type="button" role="radio" data-lang="am" aria-label="አማርኛ" title="አማርኛ">አማ</button>
+      </div>
+    </header>
+
+    <main>
+      <div class="card">
+        <!-- No internet: a Wi-Fi sign crossed out. -->
+        <div class="halo tone-rose" id="art-offline" aria-hidden="true">
+          <span class="ping"></span><span class="ring"></span>
+          <svg viewBox="0 0 64 64" width="64" height="64" fill="none" stroke="#fda4af" stroke-width="4.5" stroke-linecap="round">
+            <path d="M8 26a34 34 0 0 1 48 0" opacity="0.35" />
+            <path d="M16 35a22 22 0 0 1 32 0" opacity="0.6" />
+            <path d="M24.5 44a10 10 0 0 1 15 0" />
+            <circle cx="32" cy="52" r="2.5" fill="#fda4af" stroke="none" />
+            <path d="M12 10 52 56" stroke="#fb7185" />
+          </svg>
+        </div>
+        <!-- Server down: a server rack fast asleep under the moon. -->
+        <div class="halo tone-amber" id="art-server" aria-hidden="true" hidden>
+          <span class="ping"></span><span class="ring"></span>
+          <svg viewBox="0 0 72 72" width="72" height="72" fill="none">
+            <rect x="8" y="30" width="42" height="15" rx="4" fill="#1f2937" stroke="#6b7280" stroke-width="2.5" />
+            <rect x="8" y="49" width="42" height="15" rx="4" fill="#1f2937" stroke="#6b7280" stroke-width="2.5" />
+            <circle cx="17" cy="37.5" r="2.2" fill="#fb7185" />
+            <circle cx="17" cy="56.5" r="2.2" fill="#fb7185" fill-opacity="0.5" />
+            <path d="M25 37.5h17M25 56.5h17" stroke="#4b5563" stroke-width="2.5" stroke-linecap="round" />
+            <path transform="translate(45 3) scale(1.05)" fill="#fcd34d" d="M9.528 1.718a.75.75 0 0 1 .162.819A8.97 8.97 0 0 0 9 6a9 9 0 0 0 9 9 8.97 8.97 0 0 0 3.463-.69.75.75 0 0 1 .981.98 10.503 10.503 0 0 1-9.694 6.46c-5.799 0-10.5-4.7-10.5-10.5 0-4.368 2.667-8.112 6.46-9.694a.75.75 0 0 1 .818.162Z" />
+            <text x="36" y="22" fill="#fde68a" fill-opacity="0.8" font-size="10" font-weight="900" font-family="system-ui, sans-serif">z</text>
+            <text x="29" y="13" fill="#fde68a" fill-opacity="0.5" font-size="7" font-weight="900" font-family="system-ui, sans-serif">z</text>
+          </svg>
+        </div>
+
+        <h1 id="title"></h1>
+        <p class="body" id="body"></p>
+        <ul class="tips" id="tips"></ul>
+        <p class="safe">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3 4.5 6v5.5c0 4.6 3.1 8.3 7.5 9.5 4.4-1.2 7.5-4.9 7.5-9.5V6Z" />
+            <path d="m8.8 12.2 2.2 2.2 4.3-4.6" />
+          </svg>
+          <span data-text="safe"></span>
+        </p>
+
+        <div class="actions">
+          <button type="button" class="primary" id="retry">
+            <svg class="spin" id="retry-spin" viewBox="0 0 24 24" fill="none" aria-hidden="true" hidden>
+              <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-opacity="0.25" stroke-width="4" />
+              <path d="M22 12a10 10 0 0 0-10-10" stroke="currentColor" stroke-width="4" stroke-linecap="round" />
+            </svg>
+            <span data-text="try_again"></span>
+          </button>
+          <p class="status" id="status" role="status" aria-live="polite"></p>
+        </div>
+      </div>
+    </main>
+
+    <script>
+      (function () {
+        var TEXT = {
+          en: {
+            app_name: 'Night Games',
+            offline_title: "You're offline",
+            offline_body: "Your device isn't connected to the internet. As soon as it is, we reconnect by ourselves.",
+            offline_tips: ['Check that Wi-Fi or mobile data is on.', 'Turn airplane mode off.', 'Move closer to your router, or try another network.'],
+            server_title: "The game server isn't answering",
+            server_body: 'It may be restarting or under maintenance. We keep trying, and this page comes back by itself when the server does.',
+            server_tips: ['Wait a minute: a restart usually takes a few seconds.', 'If it lasts long, tell the game host or an admin.'],
+            safe: 'Your coins and your games are safe on the server.',
+            try_again: 'Try again',
+            retry_in: 'Trying again in {s} s',
+            checking: 'Checking the connection…',
+            waiting_network: 'Waiting for the internet to come back…',
+            back: 'The server is back. Opening Night Games…',
+          },
+          am: {
+            app_name: 'ናይት ጌምስ',
+            offline_title: 'ከኢንተርኔት ጋር አልተገናኙም',
+            offline_body: 'መሣሪያዎ ከኢንተርኔት ጋር አልተገናኘም። ግንኙነቱ እንደተመለሰ በራሳችን እንገናኛለን።',
+            offline_tips: ['ዋይፋይ ወይም የሞባይል ዳታ መብራቱን ያረጋግጡ።', 'የአውሮፕላን ሁነታን ያጥፉ።', 'ወደ ራውተሩ ይጠጉ፣ ወይም ሌላ ኔትወርክ ይሞክሩ።'],
+            server_title: 'የጨዋታው አገልጋይ ምላሽ እየሰጠ አይደለም',
+            server_body: 'አገልጋዩ እንደገና እየጀመረ ወይም በጥገና ላይ ሊሆን ይችላል። መሞከራችንን እንቀጥላለን፤ አገልጋዩ ሲመለስ ይህ ገጽ በራሱ ይከፈታል።',
+            server_tips: ['ትንሽ ይጠብቁ፤ እንደገና መጀመር ብዙውን ጊዜ ጥቂት ሰከንዶች ብቻ ይወስዳል።', 'ረዘም ካለ ለጨዋታው አስተናጋጅ ወይም ለአስተዳዳሪ ያሳውቁ።'],
+            safe: 'ሳንቲሞችዎና ጨዋታዎችዎ በአገልጋዩ ላይ በደህና ተቀምጠዋል።',
+            try_again: 'እንደገና ይሞክሩ',
+            retry_in: 'በ{s} ሰከንድ ውስጥ እንደገና እንሞክራለን',
+            checking: 'ግንኙነቱን በማረጋገጥ ላይ…',
+            waiting_network: 'ኢንተርኔት እስኪመለስ በመጠበቅ ላይ…',
+            back: 'አገልጋዩ ተመልሷል። ናይት ጌምስን በመክፈት ላይ…',
+          },
+        };
+        var LANG_KEY = 'bingo_language'; // the app's own language setting
+        var RELOADS_KEY = 'night_games_offline_reloads';
+        var DELAYS = [2000, 4000, 8000, 15000, 30000];
+        var lang = 'en';
+        try {
+          lang = localStorage.getItem(LANG_KEY) === 'am' ? 'am' : 'en';
+        } catch (e) {}
+        var attempt = 0;
+        var timer = null;
+        var nextAt = null;
+        var checking = false;
+        var reopening = false;
+
+        var $ = function (id) {
+          return document.getElementById(id);
+        };
+        var online = function () {
+          return navigator.onLine !== false;
+        };
+        var t = function (key) {
+          return TEXT[lang][key];
+        };
+
+        function statusLine() {
+          if (reopening) return t('back');
+          if (!online()) return t('waiting_network');
+          if (checking) return t('checking');
+          if (nextAt) return t('retry_in').replace('{s}', Math.max(0, Math.ceil((nextAt - Date.now()) / 1000)));
+          return '';
+        }
+
+        function renderStatus() {
+          $('status').textContent = statusLine();
+          $('retry').disabled = checking || reopening;
+          $('retry-spin').hidden = !(checking || reopening);
+        }
+
+        function render() {
+          var variant = online() ? 'server' : 'offline';
+          document.documentElement.lang = lang;
+          document.title = t(variant + '_title') + ' · ' + t('app_name');
+          $('art-offline').hidden = variant !== 'offline';
+          $('art-server').hidden = variant !== 'server';
+          $('title').textContent = t(variant + '_title');
+          $('body').textContent = t(variant + '_body');
+          var tips = $('tips');
+          tips.textContent = '';
+          t(variant + '_tips').forEach(function (tip) {
+            var li = document.createElement('li');
+            li.textContent = tip;
+            tips.appendChild(li);
+          });
+          Array.prototype.forEach.call(document.querySelectorAll('[data-text]'), function (el) {
+            el.textContent = t(el.getAttribute('data-text'));
+          });
+          Array.prototype.forEach.call(document.querySelectorAll('[data-lang]'), function (el) {
+            el.setAttribute('aria-checked', String(el.getAttribute('data-lang') === lang));
+          });
+          renderStatus();
+        }
+
+        function schedule() {
+          clearTimeout(timer);
+          if (!online()) {
+            nextAt = null;
+            return;
+          }
+          var delay = DELAYS[Math.min(attempt, DELAYS.length - 1)];
+          attempt++;
+          nextAt = Date.now() + delay;
+          timer = setTimeout(check, delay);
+        }
+
+        /** Reload into the app, but never loop if the server answers yet pages still fail. */
+        function reopen() {
+          var now = Date.now();
+          var recent = [];
+          try {
+            recent = JSON.parse(sessionStorage.getItem(RELOADS_KEY) || '[]').filter(function (at) {
+              return now - at < 60000;
+            });
+          } catch (e) {}
+          if (recent.length >= 3) return false;
+          recent.push(now);
+          try {
+            sessionStorage.setItem(RELOADS_KEY, JSON.stringify(recent));
+          } catch (e) {}
+          reopening = true;
+          renderStatus();
+          // Shown in place of the page that failed: load that page again. Opened directly: go to the app.
+          if (location.pathname === '/offline.html') location.replace('/');
+          else location.reload();
+          return true;
+        }
+
+        function check() {
+          clearTimeout(timer);
+          nextAt = null;
+          if (checking) return;
+          if (!online()) {
+            render();
+            return;
+          }
+          checking = true;
+          renderStatus();
+          var controller = typeof AbortController === 'function' ? new AbortController() : null;
+          var limit = setTimeout(function () {
+            if (controller) controller.abort();
+          }, 6000);
+          fetch('/api/health', { cache: 'no-store', signal: controller ? controller.signal : undefined })
+            .then(function (response) {
+              return response.ok;
+            })
+            .catch(function () {
+              return false;
+            })
+            .then(function (ok) {
+              clearTimeout(limit);
+              checking = false;
+              if (ok && reopen()) return;
+              schedule();
+              render();
+            });
+        }
+
+        $('retry').addEventListener('click', function () {
+          attempt = 0;
+          check();
+        });
+        Array.prototype.forEach.call(document.querySelectorAll('[data-lang]'), function (el) {
+          el.addEventListener('click', function () {
+            lang = el.getAttribute('data-lang') === 'am' ? 'am' : 'en';
+            try {
+              localStorage.setItem(LANG_KEY, lang);
+            } catch (e) {}
+            render();
+          });
+        });
+        window.addEventListener('online', function () {
+          attempt = 0;
+          check();
+        });
+        window.addEventListener('offline', function () {
+          clearTimeout(timer);
+          nextAt = null;
+          render();
+        });
+        setInterval(renderStatus, 1000);
+
+        render();
+        // The failure may have been a blip: check straight away.
+        check();
+      })();
+    </script>
+  </body>
+</html>

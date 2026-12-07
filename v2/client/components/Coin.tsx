@@ -7,7 +7,7 @@ export const COIN_SVG = '/v2/coin.svg';
 export const COIN_GLB = '/v2/coin.glb';
 export const COIN_POSTER = '/v2/coin-3d.png';
 
-/** The Bingo Night coin as a flat icon (decorative: pair it with a number or label). */
+/** The Night Games coin as a flat icon (decorative: pair it with a number or label). */
 export const CoinIcon: React.FC<{ className?: string }> = ({ className }) => (
   <img src={COIN_SVG} alt="" aria-hidden="true" draggable={false} className={cx('inline-block shrink-0 select-none drop-shadow', className ?? 'size-5')} />
 );

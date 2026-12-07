@@ -9,6 +9,7 @@ import { isDbConfigured } from "./server/db";
 import { createRealtime, V2_WS_PATH } from "./server/v2/realtime";
 import { initV2 } from "./server/v2/routes";
 import { stopEngine } from "./server/v2/engine";
+import { stopDama } from "./server/v2/dama";
 import { reportEmailStatus } from "./server/v2/mailer";
 
 /** Where the self-hosted PeerJS signalling server lives (the client probes it). */
@@ -99,14 +100,31 @@ async function startServer() {
   });
 
   // Graceful shutdown: stop calling numbers (running games resume on the next start).
-  const shutdown = () => {
+  let shuttingDown = false;
+  const shutdown = (exitCode = 0) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
     stopEngine();
+    stopDama();
     realtime.close();
-    server.close(() => process.exit(0));
-    setTimeout(() => process.exit(0), 5000).unref();
+    server.close(() => process.exit(exitCode));
+    setTimeout(() => process.exit(exitCode), 5000).unref();
   };
-  process.once("SIGTERM", shutdown);
-  process.once("SIGINT", shutdown);
+  process.once("SIGTERM", () => shutdown());
+  process.once("SIGINT", () => shutdown());
+
+  // A promise that failed with nobody waiting for it (a background task) is logged,
+  // not fatal: one failed task must not end every game in progress.
+  process.on("unhandledRejection", (reason) => {
+    console.error("[server] Unhandled promise rejection (the server keeps running):", reason);
+  });
+  // A thrown error nothing caught leaves the process in an unknown state: stop cleanly
+  // and exit with an error so Docker (restart: unless-stopped) or the process manager
+  // starts it again. Running games resume on the next start; clients reconnect.
+  process.on("uncaughtException", (err) => {
+    console.error("[server] Uncaught exception, restarting:", err);
+    shutdown(1);
+  });
 }
 
 startServer();

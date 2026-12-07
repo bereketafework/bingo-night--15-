@@ -4,7 +4,7 @@ import { Language } from '../types';
 const translations = {
   en: {
     // App/Global
-    'app_title': 'Bingo Night',
+    'app_title': 'Night Games',
     'app_error': 'Application Error',
     'app_error_description': 'This might be a one-time issue. Please try refreshing the page. If the problem persists, ensure your database is set up correctly.',
     'app_loading': 'Initializing & connecting to database...',
@@ -30,7 +30,7 @@ const translations = {
     'total': 'Total',
 
     // Login Screen
-    'welcome_to_bingo_night': 'Welcome to Bingo Night',
+    'welcome_to_bingo_night': 'Welcome to Night Games',
     'login_prompt': 'Log in as a Manager or join a game.',
     'login_manager_username_placeholder': 'Manager Username',
     'login_password_placeholder': 'Password',
@@ -39,7 +39,7 @@ const translations = {
     'join_a_game': 'Join a Game',
 
     // Player Client
-    'join_bingo_night': 'Join Bingo Night',
+    'join_bingo_night': 'Join Night Games',
     'status_enter_game_id': 'Enter Game ID to join',
     'your_name': 'Your Name',
     'game_id_placeholder': '4-Digit Game ID',
@@ -236,7 +236,7 @@ const translations = {
     'share_link': 'Share join link',
     'link_copied': 'Join link copied.',
     'link_copy_manually': 'Link selected - press Ctrl+C to copy it.',
-    'share_text': 'Join my Bingo Night game! Game ID: {gameId}',
+    'share_text': 'Join my bingo game on Night Games! Game ID: {gameId}',
     'ready_count': '{ready}/{total} ready',
     'waiting_for_players_hint': 'Share the Game ID or the link. Players appear here as they join.',
     'close_lobby': 'Close lobby',
@@ -340,7 +340,7 @@ const translations = {
   },
   am: {
     // App/Global
-    'app_title': 'ቢንጎ ምሽት',
+    'app_title': 'ናይት ጌምስ',
     'app_error': 'የመተግበሪያ ስህተት',
     'app_error_description': 'ይህ የአንድ ጊዜ ችግር ሊሆን ይችላል። እባክዎ ገጹን እንደገና ለማደስ ይሞክሩ። ችግሩ ከቀጠለ፣ የውሂብ ጎታዎ በትክክል መዋቀሩን ያረጋግጡ።',
     'app_loading': 'የውሂብ ጎታ በማስጀመር እና በመገናኘት ላይ...',
@@ -366,7 +366,7 @@ const translations = {
     'total': 'ድምር',
 
     // Login Screen
-    'welcome_to_bingo_night': 'እንኳን ወደ ቢንጎ ምሽት በደህና መጡ',
+    'welcome_to_bingo_night': 'እንኳን ወደ ናይት ጌምስ በደህና መጡ',
     'login_prompt': 'እንደ አስተዳዳሪ ይግቡ ወይም ጨዋታ ይቀላቀሉ',
     'login_manager_username_placeholder': 'የአስተዳዳሪ የተጠቃሚ ስም',
     'login_password_placeholder': 'የይለፍ ቃል',
@@ -375,7 +375,7 @@ const translations = {
     'join_a_game': 'ጨዋታ ይቀላቀሉ',
 
     // Player Client
-    'join_bingo_night': 'የቢንጎ ምሽት ይቀላቀሉ',
+    'join_bingo_night': 'ናይት ጌምስን ይቀላቀሉ',
     'status_enter_game_id': 'ለመቀላቀል የጨዋታ መለያ ያስገቡ',
     'your_name': 'የእርስዎ ስም',
     'game_id_placeholder': 'ባለ 4-ნიშን የጨዋታ መለያ',
@@ -572,7 +572,7 @@ const translations = {
     'share_link': 'የመቀላቀያ ሊንክ አጋራ',
     'link_copied': 'የመቀላቀያ ሊንኩ ተቀድቷል።',
     'link_copy_manually': 'ሊንኩ ተመርጧል - ለመቅዳት Ctrl+C ይጫኑ።',
-    'share_text': 'የቢንጎ ምሽት ጨዋታዬን ይቀላቀሉ! የጨዋታ መለያ፦ {gameId}',
+    'share_text': 'በናይት ጌምስ የቢንጎ ጨዋታዬን ይቀላቀሉ! የጨዋታ መለያ፦ {gameId}',
     'ready_count': '{ready}/{total} ዝግጁ',
     'waiting_for_players_hint': 'የጨዋታ መለያውን ወይም ሊንኩን ያጋሩ። ተጫዋቾች ሲቀላቀሉ እዚህ ይታያሉ።',
     'close_lobby': 'መሰብሰቢያውን ዝጋ',

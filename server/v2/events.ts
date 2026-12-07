@@ -16,7 +16,7 @@ export interface V2Events {
   /** A player's pending invites/requests changed. */
   invites: [playerId: string];
   /** Something to tell a player. */
-  notify: [playerId: string, kind: NotificationKind, params: Record<string, string | number>, extra?: { hubId?: string; requestId?: string }];
+  notify: [playerId: string, kind: NotificationKind, params: Record<string, string | number>, extra?: { hubId?: string; requestId?: string; matchId?: string }];
   /** A player left a hub (or it closed) and should drop it from view. */
   hubLeft: [playerId: string, hubId: string];
   /** A player's profile changed (email verified, suspended...). */
@@ -29,6 +29,12 @@ export interface V2Events {
   hubStarted: [hubId: string];
   /** A hub finished or was cancelled: the engine drops its timers. */
   hubClosed: [hubId: string];
+  /** A Dama match changed (its players get a fresh view). */
+  dama: [matchId: string];
+  /** The list of open Dama matches changed. */
+  damaLobby: [];
+  /** A player's incoming Dama challenges changed. */
+  damaChallenges: [playerId: string];
 }
 
 class TypedBus extends EventEmitter {

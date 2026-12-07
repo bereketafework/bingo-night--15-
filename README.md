@@ -1,9 +1,9 @@
-# Bingo Night
+# Night Games
 
 Real-time multiplayer bingo, in two versions that ship together. Only one is served to players at a time, and a Super Admin can switch between them at any moment ([Choosing a version](#choosing-a-version)).
 
 - **Version 1 - venue games.** A manager hosts a game, players join from their phones with a 4-digit Game ID (or a join link), and numbers are called automatically or by hand, with voice in English or Amharic. Admins get revenue reports and user management.
-- **Version 2 - game hubs and coins.** Players register, see who is online, create or join game hubs and play for Bingo Night Coins. The server calls the numbers, detects winners and pays out from a tamper-evident coin ledger. Admins approve coin purchases and returns from the admin console at `/admin`.
+- **Version 2 - game hubs and coins.** Players register, see who is online, create or join game hubs and play for Night Games coins. The server calls the numbers, detects winners and pays out from a tamper-evident coin ledger. Admins approve coin purchases and returns from the admin console at `/admin`.
 
 ## Features (version 1)
 
@@ -23,7 +23,7 @@ Real-time multiplayer bingo, in two versions that ship together. Only one is ser
 - **Provably fair draws** - the draw order comes from a secret seed whose SHA-256 hash is shown before the game. The seed is revealed at the end, and the "Verify fairness" button recomputes the whole draw in the browser.
 - **Coins** - every new player gets 100 coins (configurable). Stakes are held in escrow until the game ends; the winner(s) get the pot minus a house fee (10% by default) that goes to the admin vault. Players buy coins by sending a request that an admin approves, and can return coins to the vault the same way (a return needs a written remark, e.g. how the player wants to be paid). The signup bonus can be staked but never returned. Winnings and purchased coins can be returned; a Super Admin chooses which.
 - **Admin console** (`/admin`, staff accounts) - overview of the coin supply, a queue of purchase and return requests, player search with every coin movement of a player, suspend/reactivate, live and past hubs (with cancel and refund), the full ledger with an integrity check, economy settings, an audit log and the version switch.
-- **English and Amharic** throughout, and the 3D Bingo Night Coin in the wallet.
+- **English and Amharic** throughout, and the 3D Night Games coin in the wallet.
 
 ## Choosing a version
 
@@ -75,15 +75,15 @@ Confirmation and sign-in links go out over SMTP. Add the settings to `.env.local
 
 | Provider | Settings |
 | --- | --- |
-| Gmail (turn on 2-step verification, then create an app password at myaccount.google.com/apppasswords) | `SMTP_HOST=smtp.gmail.com` `SMTP_PORT=587` `SMTP_USER=you@gmail.com` `SMTP_PASS=<16-letter app password>` `SMTP_FROM="Bingo Night <you@gmail.com>"` |
-| Brevo (free tier) | `SMTP_HOST=smtp-relay.brevo.com` `SMTP_PORT=587` `SMTP_USER=<SMTP login>` `SMTP_PASS=<SMTP key>` `SMTP_FROM="Bingo Night <a verified sender>"` |
+| Gmail (turn on 2-step verification, then create an app password at myaccount.google.com/apppasswords) | `SMTP_HOST=smtp.gmail.com` `SMTP_PORT=587` `SMTP_USER=you@gmail.com` `SMTP_PASS=<16-letter app password>` `SMTP_FROM="Night Games <you@gmail.com>"` |
+| Brevo (free tier) | `SMTP_HOST=smtp-relay.brevo.com` `SMTP_PORT=587` `SMTP_USER=<SMTP login>` `SMTP_PASS=<SMTP key>` `SMTP_FROM="Night Games <a verified sender>"` |
 | Any other provider (SendGrid, Mailgun, Amazon SES, your host) | Its SMTP host, port 587 (or 465 with `SMTP_SECURE=true`), username and password |
 
 Also set `APP_BASE_URL` to the address players open (e.g. `http://192.168.1.10:3000` on a LAN, or your domain). Links in emails use it, so a link opened on a phone must not point to `localhost`.
 
 ### Playing on a local network
 
-The server includes its own PeerJS signalling server (`/peerjs`), so a game only needs the machine running Bingo Night: players open `http://<host-computer-ip>:3000` (or the join link shown in the lobby) on the same Wi-Fi. When the app is hosted somewhere without WebSocket support, it falls back to the public PeerJS cloud.
+The server includes its own PeerJS signalling server (`/peerjs`), so a game only needs the machine running Night Games: players open `http://<host-computer-ip>:3000` (or the join link shown in the lobby) on the same Wi-Fi. When the app is hosted somewhere without WebSocket support, it falls back to the public PeerJS cloud.
 
 ## Run with Docker
 
@@ -261,6 +261,14 @@ Sign-in returns a signed session token (12 hours). Every API route checks the ca
 Version 2 player sessions are random tokens stored hashed on the server (30 days). Signing out, changing the password or a suspension ends them. Player and staff tokens are not interchangeable. Magic links are single-use, expire (15 minutes to sign in, 24 hours to confirm an email) and are only built from `APP_BASE_URL` in production. Players only ever see their own card; other cards are shown only for the winners once a game is over.
 
 Version 2 keeps its game state in the database and runs one game engine per server process, so run a single app instance (as the Docker setup does). Running games resume after a restart.
+
+## When something goes wrong
+
+- **No internet, or the server is down.** A page opened or reloaded in that state shows a Night Games page (English and Amharic) instead of the browser's error. It keeps checking and opens the app by itself when the server answers. This page comes from a service worker, which browsers allow only on `https://` and `localhost`, so a plain-HTTP LAN address shows the browser's own error instead. Inside the open app, a banner says when you are offline or the server is not answering, and when you are back.
+- **Accidental reloads.** Pull-to-refresh and double-tap zoom are off. While you are in a running Bingo game, a live Dama match, or hosting or playing a v1 game, the browser asks before reloading or closing the tab. Games run on the server, so after a reload you are back in your game; manual Bingo marks are kept for that tab.
+- **Flaky network.** Requests time out instead of hanging. Reads, and coin requests that carry an idempotency key, retry by themselves, and the game socket reconnects with backoff.
+- **Server problems.** If PostgreSQL is unreachable, the API answers `503` ("try again") rather than a generic error, and players are never signed out because of it. Stray errors in background tasks are logged without stopping the server. A crash shuts down cleanly and exits, so Docker (`restart: unless-stopped`) starts it again and games resume.
+- **Health check.** `GET /api/health` answers `200 {"ok":true,"db":"up"}`, or `503` when the database cannot be reached. Point an uptime monitor at it.
 
 ## Deploying to Vercel
 

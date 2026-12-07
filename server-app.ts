@@ -8,10 +8,12 @@ import {
   describeDbError,
   findUserById,
   findUserByName,
+  getPool,
   getSetting,
   initDatabase,
   insertGameLog,
   isDbConfigured,
+  isDbConnectionError,
   listGameLogs,
   listUsers,
   updateUserPassword,
@@ -151,6 +153,29 @@ const dbReady = async (_req: Request, _res: Response, next: NextFunction) => {
   await ensureDbReady();
   next();
 };
+
+// Health check for the app (connection banner, offline page) and for monitors:
+// 200 when the server can serve games, 503 when its database cannot be reached.
+// No auth, never cached, and cheap: one "SELECT 1" with a short time limit.
+const HEALTH_DB_TIMEOUT_MS = 3_000;
+app.get("/api/health", async (_req: Request, res: Response) => {
+  res.set("Cache-Control", "no-store");
+  if (!isDbConfigured()) return res.json({ ok: true, db: "off" });
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    await Promise.race([
+      getPool().query("SELECT 1"),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error("database check timed out")), HEALTH_DB_TIMEOUT_MS);
+      }),
+    ]);
+    res.json({ ok: true, db: "up" });
+  } catch {
+    res.status(503).json({ ok: false, db: "down" });
+  } finally {
+    clearTimeout(timer);
+  }
+});
 
 // Version 2 (player accounts, game hubs, coins) and the version switch.
 app.use("/api/v2", dbReady, v2Router);
@@ -476,10 +501,19 @@ apiRouter.get("/winning-patterns", async (_req, res) => {
 app.use("/api", apiRouter);
 app.use("/", apiRouter);
 
-// Global error handler for unhandled errors
-app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
+// Global error handler for unhandled errors. Bad requests get a 4xx, a database
+// outage a 503 (clients treat it as "server down" and retry), anything else a
+// 500 that does not leak internals to the browser.
+app.use((err: any, _req: Request, res: Response, next: NextFunction) => {
+  if (res.headersSent) return next(err);
+  if (err?.type === "entity.parse.failed") return res.status(400).json({ error: "Invalid JSON body." });
+  if (err?.type === "entity.too.large") return res.status(413).json({ error: "The request is too large." });
+  if (isDbConnectionError(err)) {
+    console.error(`Database unavailable: ${describeDbError(err)}`);
+    return res.status(503).json({ error: "The game server is having trouble right now. Please try again shortly." });
+  }
   console.error("Unhandled server error:", err);
-  res.status(500).json({ error: "Internal server error", details: err?.message });
+  res.status(500).json({ error: "Something went wrong on the server. Please try again." });
 });
 
 export { ensureDbReady };

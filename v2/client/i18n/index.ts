@@ -7,6 +7,7 @@ import { V2ApiError } from '../api';
 import { common } from './common';
 import { player } from './player';
 import { admin } from './admin';
+import { dama } from './dama';
 
 export type Dictionary = Record<string, string>;
 export interface DictionaryPair {
@@ -15,8 +16,8 @@ export interface DictionaryPair {
 }
 
 const merged: Record<Language, Dictionary> = {
-  en: { ...common.en, ...player.en, ...admin.en },
-  am: { ...common.am, ...player.am, ...admin.am },
+  en: { ...common.en, ...player.en, ...admin.en, ...dama.en },
+  am: { ...common.am, ...player.am, ...admin.am, ...dama.am },
 };
 
 const interpolate = (text: string, vars?: Record<string, string | number>) =>

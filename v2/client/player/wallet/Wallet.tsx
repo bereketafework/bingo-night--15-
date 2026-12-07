@@ -30,6 +30,7 @@ const Wallet: React.FC = () => {
   const [cursor, setCursor] = useState<string | null>(null);
   const [movementsError, setMovementsError] = useState<string | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
+  const returnsEnabled = config?.returnsEnabled !== false;
 
   const loadRequests = useCallback(() => {
     setRequestsError(null);
@@ -88,9 +89,11 @@ const Wallet: React.FC = () => {
             <p className="text-sm font-medium text-gray-400">{t('player.wallet.balance')}</p>
             <CoinAmount value={wallet.spendable} className="mt-1 text-4xl text-white" iconClassName="size-8" />
             <div className="mt-2 flex flex-wrap justify-center gap-x-4 gap-y-1 text-sm text-gray-400 sm:justify-start">
-              <span className="flex items-center gap-1.5">
-                {t('player.wallet.returnable')} <CoinAmount value={wallet.returnable} className="text-emerald-300" />
-              </span>
+              {returnsEnabled && (
+                <span className="flex items-center gap-1.5">
+                  {t('player.wallet.returnable')} <CoinAmount value={wallet.returnable} className="text-emerald-300" />
+                </span>
+              )}
               {wallet.held > 0 && (
                 <span className="flex items-center gap-1.5">
                   <LockIcon className="size-4" />
@@ -102,10 +105,13 @@ const Wallet: React.FC = () => {
               <Button variant="primary" icon={<ArrowDownIcon />} onClick={() => setDialog('buy')}>
                 {t('player.wallet.buy')}
               </Button>
-              <Button icon={<ArrowUpIcon />} onClick={() => setDialog('return')}>
-                {t('player.wallet.return')}
-              </Button>
+              {returnsEnabled && (
+                <Button icon={<ArrowUpIcon />} onClick={() => setDialog('return')}>
+                  {t('player.wallet.return')}
+                </Button>
+              )}
             </div>
+            <p className="mt-3 text-xs text-gray-500">{t('player.wallet.shared_games')}</p>
           </div>
         </div>
       </Panel>
@@ -153,7 +159,9 @@ const Wallet: React.FC = () => {
       </div>
 
       <BuyCoinsDialog open={dialog === 'buy'} onClose={() => setDialog(null)} config={config} onDone={loadRequests} />
-      <ReturnCoinsDialog open={dialog === 'return'} onClose={() => setDialog(null)} config={config} wallet={wallet} onDone={loadRequests} />
+      {returnsEnabled && (
+        <ReturnCoinsDialog open={dialog === 'return'} onClose={() => setDialog(null)} config={config} wallet={wallet} onDone={loadRequests} />
+      )}
     </div>
   );
 };
@@ -164,7 +172,19 @@ const MovementRow: React.FC<{ movement: WalletMovement }> = ({ movement }) => {
   return (
     <li className="flex items-start justify-between gap-3 py-3">
       <div className="min-w-0">
-        <p className="text-sm font-medium text-gray-100">{t(`tx.${movement.type}`)}</p>
+        <p className="flex flex-wrap items-center gap-1.5 text-sm font-medium text-gray-100">
+          {t(`tx.${movement.type}`)}
+          {(movement.referenceType === 'hub' || movement.referenceType === 'dama') && (
+            <span
+              className={cx(
+                'rounded-md px-1.5 py-px text-[10px] font-semibold tracking-wide uppercase',
+                movement.referenceType === 'dama' ? 'bg-teal-500/15 text-teal-200' : 'bg-amber-500/15 text-amber-200',
+              )}
+            >
+              {t(movement.referenceType === 'dama' ? 'player.wallet.game_dama' : 'player.wallet.game_bingo')}
+            </span>
+          )}
+        </p>
         <p className="text-xs text-gray-500">{dateTime(movement.createdAt)}</p>
         {buckets.length > 1 && (
           <div className="mt-1.5 flex flex-wrap gap-1">

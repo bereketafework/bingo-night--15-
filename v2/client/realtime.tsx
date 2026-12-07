@@ -3,6 +3,7 @@
 // Reconnects with backoff; every (re)connect starts with a full "hello" snapshot.
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import type { PublicEconomyConfig } from '../shared/config';
+import type { DamaMatchView, DamaSnapshot } from '../shared/dama/match';
 import type {
   HubDetail,
   HubJoinRequest,
@@ -13,6 +14,7 @@ import type {
   ServerMessage,
   WalletBalances,
 } from '../shared/types';
+import { getConnectivity, reportServerFailure, reportServerOk, subscribeConnectivity } from '../../components/connectivity';
 
 export type ConnectionStatus = 'connecting' | 'open' | 'reconnecting';
 export type SessionEndReason = 'logout' | 'suspended' | 'revoked' | 'version_switched';
@@ -30,6 +32,8 @@ export interface V2State {
   invites: HubJoinRequest[];
   notifications: PlayerNotification[];
   config: PublicEconomyConfig | null;
+  /** Dama: my match (live, or finished until dismissed), open matches and challenges to me. */
+  dama: DamaSnapshot;
 }
 
 type Action =
@@ -39,7 +43,9 @@ type Action =
   | { type: 'dismissHub' }
   | { type: 'setWallet'; wallet: WalletBalances }
   | { type: 'setPlayer'; player: PlayerProfile }
-  | { type: 'dropNotification'; id: string };
+  | { type: 'dropNotification'; id: string }
+  | { type: 'setDamaMatch'; match: DamaMatchView | null }
+  | { type: 'dismissDama' };
 
 const initialState: V2State = {
   status: 'connecting',
@@ -52,10 +58,31 @@ const initialState: V2State = {
   invites: [],
   notifications: [],
   config: null,
+  dama: { current: null, open: [], challenges: [] },
 };
 
 // Hubs the player closed after they ended; later pushes for them are ignored.
 const dismissed = new Set<string>();
+// The same for Dama matches.
+const dismissedDama = new Set<string>();
+
+const isLive = (match: DamaMatchView) => match.status === 'waiting' || match.status === 'active';
+
+/** Which match a pushed view should leave on screen. */
+function nextDamaCurrent(current: DamaMatchView | null, incoming: DamaMatchView): DamaMatchView | null {
+  if (dismissedDama.has(incoming.id)) return current;
+  if (current?.id === incoming.id) {
+    // Never step back to an older version of the same match. The move list only
+    // shrinks when a move is taken back, and every take-back raises the counter.
+    const older =
+      incoming.takeBacks < current.takeBacks || (incoming.takeBacks === current.takeBacks && incoming.moves.length < current.moves.length);
+    if (older && incoming.status === current.status) return current;
+    return incoming;
+  }
+  // A new match I sit in (joined, accepted, rematch) replaces a finished one.
+  if (incoming.me && isLive(incoming) && (!current || !isLive(current))) return incoming;
+  return current;
+}
 
 function reducer(state: V2State, action: Action): V2State {
   switch (action.type) {
@@ -73,6 +100,15 @@ function reducer(state: V2State, action: Action): V2State {
       return { ...state, player: action.player };
     case 'dropNotification':
       return { ...state, notifications: state.notifications.filter((n) => n.id !== action.id) };
+    case 'setDamaMatch':
+      if (action.match) dismissedDama.delete(action.match.id);
+      return {
+        ...state,
+        dama: { ...state.dama, current: action.match ? (nextDamaCurrent(state.dama.current, action.match) ?? action.match) : null },
+      };
+    case 'dismissDama':
+      if (state.dama.current) dismissedDama.add(state.dama.current.id);
+      return { ...state, dama: { ...state.dama, current: null } };
     case 'message':
       return applyMessage(state, action.message);
   }
@@ -95,6 +131,13 @@ function applyMessage(state: V2State, message: ServerMessage): V2State {
         currentHub: message.currentHub ?? (keepFinished ? state.currentHub : null),
         invites: message.invites,
         config: message.config,
+        dama: {
+          ...message.dama,
+          // Keep showing a finished match's result across a reconnect.
+          current:
+            message.dama.current ??
+            (state.dama.current && !isLive(state.dama.current) && !dismissedDama.has(state.dama.current.id) ? state.dama.current : null),
+        },
       };
     }
     case 'online':
@@ -129,6 +172,14 @@ function applyMessage(state: V2State, message: ServerMessage): V2State {
       return { ...state, config: message.config };
     case 'profile':
       return { ...state, player: message.player };
+    case 'dama': {
+      const current = nextDamaCurrent(state.dama.current, message.match);
+      return current === state.dama.current ? state : { ...state, dama: { ...state.dama, current } };
+    }
+    case 'dama_open':
+      return { ...state, dama: { ...state.dama, open: message.matches } };
+    case 'dama_challenges':
+      return { ...state, dama: { ...state.dama, challenges: message.challenges } };
     default:
       return state;
   }
@@ -142,6 +193,10 @@ interface V2ContextValue extends V2State {
   setWallet: (wallet: WalletBalances) => void;
   setPlayer: (player: PlayerProfile) => void;
   dropNotification: (id: string) => void;
+  /** Show a Dama match returned by a REST call right away (the push follows). */
+  setDamaMatch: (match: DamaMatchView | null) => void;
+  /** Close a finished Dama match and go back to the Dama lobby. */
+  dismissDama: () => void;
   /** Milliseconds to add to Date.now() to match the server clock (for countdowns). */
   clockOffset: number;
 }
@@ -187,7 +242,10 @@ export const V2RealtimeProvider: React.FC<{
           endedRef.current(message.reason);
           return;
         }
-        if (message.type === 'hello') attempt = 0;
+        if (message.type === 'hello') {
+          attempt = 0;
+          reportServerOk();
+        }
         dispatch({ type: 'message', message });
       };
       socket.onclose = (event) => {
@@ -200,6 +258,8 @@ export const V2RealtimeProvider: React.FC<{
         const delay = RECONNECT_DELAYS[Math.min(attempt, RECONNECT_DELAYS.length - 1)];
         attempt++;
         dispatch({ type: 'status', status: 'reconnecting' });
+        // Lost the line: let the connection banner find out whether the server is down.
+        reportServerFailure();
         reconnectTimer = window.setTimeout(connect, delay);
       };
     };
@@ -215,6 +275,14 @@ export const V2RealtimeProvider: React.FC<{
     };
     window.addEventListener('online', wake);
     document.addEventListener('visibilitychange', wake);
+    // ...and as soon as a health check finds the server back, without waiting out the backoff.
+    let wasReachable = true;
+    const stopWatching = subscribeConnectivity(() => {
+      const { online, server } = getConnectivity();
+      const reachable = online && server === 'up';
+      if (reachable && !wasReachable) wake();
+      wasReachable = reachable;
+    });
 
     // Estimate the server clock once, from the Date header (countdowns use it).
     fetch('/api/app-config', { method: 'HEAD' })
@@ -230,6 +298,7 @@ export const V2RealtimeProvider: React.FC<{
       window.clearInterval(pingTimer);
       window.removeEventListener('online', wake);
       document.removeEventListener('visibilitychange', wake);
+      stopWatching();
       socket?.close(1000, 'bye');
     };
   }, [token]);
@@ -239,10 +308,12 @@ export const V2RealtimeProvider: React.FC<{
   const setWallet = useCallback((wallet: WalletBalances) => dispatch({ type: 'setWallet', wallet }), []);
   const setPlayer = useCallback((player: PlayerProfile) => dispatch({ type: 'setPlayer', player }), []);
   const dropNotification = useCallback((id: string) => dispatch({ type: 'dropNotification', id }), []);
+  const setDamaMatch = useCallback((match: DamaMatchView | null) => dispatch({ type: 'setDamaMatch', match }), []);
+  const dismissDama = useCallback(() => dispatch({ type: 'dismissDama' }), []);
 
   const value = useMemo<V2ContextValue>(
-    () => ({ ...state, setCurrentHub, dismissHub, setWallet, setPlayer, dropNotification, clockOffset }),
-    [state, setCurrentHub, dismissHub, setWallet, setPlayer, dropNotification, clockOffset],
+    () => ({ ...state, setCurrentHub, dismissHub, setWallet, setPlayer, dropNotification, setDamaMatch, dismissDama, clockOffset }),
+    [state, setCurrentHub, dismissHub, setWallet, setPlayer, dropNotification, setDamaMatch, dismissDama, clockOffset],
   );
   return <V2Context.Provider value={value}>{children}</V2Context.Provider>;
 };

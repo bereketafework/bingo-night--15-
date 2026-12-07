@@ -247,7 +247,7 @@ const Lobby: React.FC<{ onOpenWallet: () => void }> = ({ onOpenWallet }) => {
   );
 };
 
-const FilterChip: React.FC<{
+export const FilterChip: React.FC<{
   active: boolean;
   onClick: () => void;
   label: React.ReactNode;

@@ -23,7 +23,7 @@ import { areCardsIdentical, cancelSpeech, checkWin, initialMarks, isValidCard, m
 import { saveGameLog } from '../services/api';
 import { getPeerOptions, hostPeerId } from '../services/peer';
 import { useLanguage } from '../contexts/LanguageContext';
-import { usePersistentState, useRefState } from '../hooks';
+import { useLeaveGuard, usePersistentState, useRefState } from '../hooks';
 
 type Screen = 'setup' | 'game' | 'history';
 export type HostingState = 'idle' | 'connecting' | 'open';
@@ -439,6 +439,10 @@ const ManagerView: React.FC<ManagerViewProps> = ({ manager, onLogout }) => {
     if (hosting !== 'idle') setConfirmLogout(true);
     else onLogout();
   };
+
+  // This browser runs the game: reloading or closing it would end the lobby or game
+  // for every player, so the browser asks first.
+  useLeaveGuard(hosting !== 'idle');
 
   return (
     <div className="min-h-dvh">

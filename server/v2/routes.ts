@@ -7,6 +7,7 @@ import type { SessionUser } from '../auth';
 import { authenticateStaff, requireStaffRole } from '../staffAuth';
 import { getAppConfig, isV2Active, registerVersionSwitchHooks } from '../appVersion';
 import { isDbConfigured, pool } from './db';
+import { describeDbError, isDbConnectionError } from '../db';
 import { AppError, unauthorized } from './errors';
 import { ensureV2Schema } from './schema';
 import { startEngine } from './engine';
@@ -16,6 +17,7 @@ import * as wallet from './wallet';
 import * as hubs from './hubs';
 import * as admin from './admin';
 import * as cards from './cards';
+import * as dama from './dama';
 import { verifyLedger } from './ledger';
 import { presence } from './state';
 import { audit, type StaffActor } from './audit';
@@ -31,6 +33,7 @@ export function initV2(): Promise<void> {
   ready ??= (async () => {
     await ensureV2Schema();
     await startEngine();
+    await dama.startDama();
   })().catch((err) => {
     ready = null;
     throw err;
@@ -39,10 +42,15 @@ export function initV2(): Promise<void> {
 }
 
 registerVersionSwitchHooks({
-  countLiveHubs: () => hubs.countLiveHubs(),
-  cancelLiveHubs: (actor) => hubs.cancelAllLiveHubs('version_switch', toStaffActor(actor)),
+  // Open or running Dama matches count as live games too: switching to v1 calls them off and refunds their stakes.
+  countLiveHubs: async () => (await hubs.countLiveHubs()) + (await dama.countLiveMatches()),
+  cancelLiveHubs: async (actor) =>
+    (await hubs.cancelAllLiveHubs('version_switch', toStaffActor(actor))) + (await dama.closeAllLiveMatches('version_switch')),
   onSwitched: (from, to, actor) => {
-    if (to === 'v1') disconnectAll('version_switched');
+    if (to === 'v1') {
+      dama.closeAllLiveMatches('version_switch').catch((err) => console.error('[v2] Could not close Dama matches:', err.message));
+      disconnectAll('version_switched');
+    }
     audit(pool(), toStaffActor(actor), 'app.version_switch', 'app', 'version', { from, to }).catch((err) =>
       console.error('[v2] Could not audit the version switch:', err.message),
     );
@@ -243,6 +251,33 @@ player.post(
 );
 player.get('/invites', handle(async (_req, res) => hubs.listInvitesFor(pool(), playerOf(res).id)));
 player.get('/history', handle(async (req, res) => hubs.listHistory(playerOf(res).id, req.query.cursor)));
+
+// Dama (two-player matches, free or for coins from the same wallet as bingo)
+player.get('/dama', handle(async (_req, res) => dama.getSnapshot(pool(), playerOf(res).id)));
+player.get('/dama/history', handle(async (_req, res) => dama.listDamaHistory(playerOf(res).id)));
+player.post('/dama/matches', handle(async (req, res) => dama.createMatch(playerOf(res), req.body ?? {}), 201));
+player.get('/dama/matches/:id', handle(async (req, res) => dama.getMatchView(pool(), param(req, 'id'), playerOf(res).id)));
+player.post('/dama/matches/:id/join', handle(async (req, res) => dama.joinMatch(playerOf(res), param(req, 'id'))));
+player.post(
+  '/dama/matches/:id/cancel',
+  handle(async (req, res) => {
+    await dama.cancelMatch(playerOf(res), param(req, 'id'));
+    return { ok: true };
+  }),
+);
+player.post(
+  '/dama/matches/:id/decline',
+  handle(async (req, res) => {
+    await dama.declineChallenge(playerOf(res), param(req, 'id'));
+    return { ok: true };
+  }),
+);
+player.post('/dama/matches/:id/move', handle(async (req, res) => dama.playAction(playerOf(res), param(req, 'id'), req.body ?? {})));
+player.post('/dama/matches/:id/resign', handle(async (req, res) => dama.resign(playerOf(res), param(req, 'id'))));
+player.post('/dama/matches/:id/draw', handle(async (req, res) => dama.answerDraw(playerOf(res), param(req, 'id'), req.body?.choice)));
+player.post('/dama/matches/:id/takeback', handle(async (req, res) => dama.answerTakeBack(playerOf(res), param(req, 'id'), req.body?.choice)));
+player.post('/dama/matches/:id/claim', handle(async (req, res) => dama.claimAbandoned(playerOf(res), param(req, 'id'))));
+player.post('/dama/matches/:id/rematch', handle(async (req, res) => dama.requestRematch(playerOf(res), param(req, 'id'))));
 player.get(
   '/online',
   handle(async () => ({ count: presence.count() })),
@@ -274,7 +309,10 @@ adminRouter.post(
   '/players/:id/status',
   handle(async (req, res) => {
     const profile = await players.setPlayerStatus(staffOf(req, res), param(req, 'id'), req.body ?? {});
-    if (profile.status === 'suspended') await hubs.removeFromWaitingHubs(profile.id);
+    if (profile.status === 'suspended') {
+      await hubs.removeFromWaitingHubs(profile.id);
+      await dama.removeSuspendedPlayer(profile.id);
+    }
     return profile;
   }),
 );
@@ -335,6 +373,14 @@ v2Router.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
   }
   if (err?.type === 'entity.parse.failed') {
     return res.status(400).json({ error: 'Invalid JSON body.', code: 'INVALID_JSON' });
+  }
+  if (isDbConnectionError(err)) {
+    // Not a bug in the request: the database is down or restarting. Clients show
+    // "server not responding" and retry; nothing was changed (transactions roll back).
+    console.error(`[v2] Database unavailable: ${describeDbError(err)}`);
+    return res
+      .status(503)
+      .json({ error: 'The game server is having trouble right now. Please try again shortly.', code: 'SERVICE_UNAVAILABLE' });
   }
   console.error('[v2] Unhandled error:', err);
   res.status(500).json({ error: 'Something went wrong on the server. Please try again.', code: 'INTERNAL' });

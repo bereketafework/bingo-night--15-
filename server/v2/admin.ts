@@ -192,11 +192,13 @@ async function txViews(txRows: any[]): Promise<LedgerTxView[]> {
   const ids = txRows.map((r) => num(r.id));
   const { rows: entries } = await pool().query(
     `SELECT e.tx_id, e.amount, e.balance_after, a.code, a.kind, a.owner_type, a.owner_id,
-            CASE WHEN a.owner_type = 'player' THEN p.name WHEN a.owner_type = 'hub' THEN h.name END AS owner_name
+            CASE WHEN a.owner_type = 'player' THEN p.name WHEN a.owner_type = 'hub' THEN h.name
+                 WHEN a.owner_type = 'dama' THEN 'Dama ' || dm.code END AS owner_name
        FROM v2_ledger_entries e
        JOIN v2_accounts a ON a.id = e.account_id
        LEFT JOIN v2_players p ON a.owner_type = 'player' AND p.id::text = a.owner_id
        LEFT JOIN v2_hubs h ON a.owner_type = 'hub' AND h.id::text = a.owner_id
+       LEFT JOIN v2_dama_matches dm ON a.owner_type = 'dama' AND dm.id::text = a.owner_id
       WHERE e.tx_id = ANY($1) ORDER BY e.id`,
     [ids],
   );

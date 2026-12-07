@@ -367,6 +367,78 @@ ALTER TABLE v2_email_tokens DROP CONSTRAINT v2_email_tokens_purpose_check;
 ALTER TABLE v2_email_tokens ADD CONSTRAINT v2_email_tokens_purpose_check CHECK (purpose IN ('verify', 'login', 'reset'));
 `,
   },
+  {
+    version: 4,
+    name: 'dama matches',
+    sql: `
+-- Ethiopian Dama: two-player matches, free to play. The board state and the move
+-- list are kept as JSON; the server replays every move through the shared rules.
+CREATE TABLE v2_dama_matches (
+  id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  code             TEXT NOT NULL UNIQUE,
+  owner_id         UUID NOT NULL REFERENCES v2_players(id),
+  light_id         UUID REFERENCES v2_players(id),
+  dark_id          UUID REFERENCES v2_players(id),
+  invited_id       UUID REFERENCES v2_players(id),
+  visibility       TEXT NOT NULL CHECK (visibility IN ('public', 'private')),
+  rules            JSONB NOT NULL,
+  time_control     TEXT NOT NULL,
+  base_ms          INT NOT NULL CHECK (base_ms > 0),
+  increment_ms     INT NOT NULL CHECK (increment_ms >= 0),
+  status           TEXT NOT NULL CHECK (status IN ('waiting', 'active', 'finished', 'cancelled')),
+  state            JSONB NOT NULL,
+  moves            JSONB NOT NULL DEFAULT '[]'::jsonb,
+  clock_light_ms   INT NOT NULL,
+  clock_dark_ms    INT NOT NULL,
+  turn_started_at  TIMESTAMPTZ,
+  draw_offer_by    TEXT CHECK (draw_offer_by IN ('light', 'dark')),
+  light_offer_ply  INT NOT NULL DEFAULT -1,
+  dark_offer_ply   INT NOT NULL DEFAULT -1,
+  rematch_light    BOOLEAN NOT NULL DEFAULT false,
+  rematch_dark     BOOLEAN NOT NULL DEFAULT false,
+  rematch_id       UUID,
+  winner           TEXT CHECK (winner IN ('light', 'dark')),
+  result_reason    TEXT,
+  cancel_reason    TEXT,
+  created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+  expires_at       TIMESTAMPTZ NOT NULL,
+  started_at       TIMESTAMPTZ,
+  finished_at      TIMESTAMPTZ,
+  CHECK (light_id IS NULL OR dark_id IS NULL OR light_id <> dark_id)
+);
+CREATE INDEX v2_dama_matches_open_idx ON v2_dama_matches (status, visibility, created_at);
+CREATE INDEX v2_dama_matches_light_idx ON v2_dama_matches (light_id, created_at DESC);
+CREATE INDEX v2_dama_matches_dark_idx ON v2_dama_matches (dark_id, created_at DESC);
+CREATE INDEX v2_dama_matches_invited_idx ON v2_dama_matches (invited_id) WHERE status = 'waiting';
+`,
+  },
+  {
+    version: 5,
+    name: 'dama stakes, options and take-backs',
+    sql: `
+-- Staked matches keep both stakes in their own escrow account ("dama:<id>:escrow").
+ALTER TABLE v2_accounts DROP CONSTRAINT v2_accounts_owner_type_check;
+ALTER TABLE v2_accounts ADD CONSTRAINT v2_accounts_owner_type_check CHECK (owner_type IN ('player', 'system', 'hub', 'dama'));
+
+-- stake: coins per player (0 = free). fee_bps/fee_on_draw: the house fee rules fixed
+-- when the match was created. light_stake/dark_stake: which wallet buckets paid
+-- each seat's stake (refunds go back to the same buckets). light_payout/dark_payout:
+-- coins paid back to each side when the match closed (prize or refund).
+ALTER TABLE v2_dama_matches
+  ADD COLUMN stake         INT NOT NULL DEFAULT 0 CHECK (stake >= 0),
+  ADD COLUMN fee_bps       INT NOT NULL DEFAULT 0 CHECK (fee_bps BETWEEN 0 AND 5000),
+  ADD COLUMN fee_on_draw   BOOLEAN NOT NULL DEFAULT false,
+  ADD COLUMN light_stake   JSONB,
+  ADD COLUMN dark_stake    JSONB,
+  ADD COLUMN light_payout  INT,
+  ADD COLUMN dark_payout   INT,
+  ADD COLUMN options       JSONB NOT NULL DEFAULT '{"guides": true, "takeBack": false}'::jsonb,
+  ADD COLUMN takeback_by   TEXT CHECK (takeback_by IN ('light', 'dark')),
+  ADD COLUMN takeback_ply  INT NOT NULL DEFAULT -1,
+  ADD COLUMN takebacks     INT NOT NULL DEFAULT 0;
+CREATE INDEX v2_dama_matches_stake_idx ON v2_dama_matches (stake) WHERE status = 'waiting';
+`,
+  },
 ];
 
 const MIGRATION_LOCK = 0x6269_6e67; // "bing"

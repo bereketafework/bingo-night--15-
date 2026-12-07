@@ -10,7 +10,7 @@ export const player: DictionaryPair = {
     'player.session.version_switched': 'The server switched versions. Reloading…',
 
     // Auth
-    'player.auth.title': 'Bingo Night',
+    'player.auth.title': 'Night Games',
     'player.auth.subtitle': 'Play live bingo with coins. Create a game hub or join one.',
     'player.auth.mode': 'Sign in or register',
     'player.auth.sign_in': 'Sign in',
@@ -62,9 +62,9 @@ export const player: DictionaryPair = {
     'player.email_link.verified_body': 'Thanks, {name}. Your email address is confirmed and you are signed in.',
     'player.email_link.signed_in_title': 'You are signed in',
     'player.email_link.signed_in_body': 'Welcome back, {name}.',
-    'player.email_link.continue': 'Continue to Bingo Night',
+    'player.email_link.continue': 'Continue to Night Games',
     'player.email_link.failed_title': 'This link did not work',
-    'player.email_link.go_home': 'Go to Bingo Night',
+    'player.email_link.go_home': 'Go to Night Games',
 
     // Shell & navigation
     'player.nav.label': 'Main',
@@ -78,7 +78,7 @@ export const player: DictionaryPair = {
     'player.shell.balance_label': 'Wallet: {amount} coins',
     'player.shell.invites': 'Invites and requests',
     'player.shell.logout': 'Sign out',
-    'player.shell.logout_confirm': 'Sign out of Bingo Night on this device?',
+    'player.shell.logout_confirm': 'Sign out of Night Games on this device?',
     'player.shell.logout_in_game': 'You are in a game hub. Your seat and stake stay in the game while you are signed out. Sign out anyway?',
 
     // Notifications
@@ -265,6 +265,9 @@ export const player: DictionaryPair = {
     // Wallet
     'player.wallet.balance': 'Balance you can play with',
     'player.wallet.returnable': 'Returnable',
+    'player.wallet.shared_games': 'One wallet for every game: the same coins play Bingo and Dama.',
+    'player.wallet.game_bingo': 'Bingo',
+    'player.wallet.game_dama': 'Dama',
     'player.wallet.buy': 'Buy coins',
     'player.wallet.return': 'Return coins',
     'player.wallet.buy_title': 'Buy coins',
@@ -418,7 +421,7 @@ export const player: DictionaryPair = {
     'player.session.suspended': 'መለያዎ ታግዷል። አስተዳዳሪን ያነጋግሩ።',
     'player.session.version_switched': 'አገልጋዩ ስሪት ቀይሯል። እንደገና በመጫን ላይ…',
 
-    'player.auth.title': 'ቢንጎ ናይት',
+    'player.auth.title': 'ናይት ጌምስ',
     'player.auth.subtitle': 'በሳንቲም የቀጥታ ቢንጎ ይጫወቱ። የጨዋታ ሃብ ይፍጠሩ ወይም ይቀላቀሉ።',
     'player.auth.mode': 'ይግቡ ወይም ይመዝገቡ',
     'player.auth.sign_in': 'ግባ',
@@ -468,9 +471,9 @@ export const player: DictionaryPair = {
     'player.email_link.verified_body': 'እናመሰግናለን፣ {name}። የኢሜይል አድራሻዎ ተረጋግጧል፤ ገብተዋል።',
     'player.email_link.signed_in_title': 'ገብተዋል',
     'player.email_link.signed_in_body': 'እንኳን በደህና ተመለሱ፣ {name}።',
-    'player.email_link.continue': 'ወደ ቢንጎ ናይት ቀጥል',
+    'player.email_link.continue': 'ወደ ናይት ጌምስ ቀጥል',
     'player.email_link.failed_title': 'ይህ ሊንክ አልሰራም',
-    'player.email_link.go_home': 'ወደ ቢንጎ ናይት ሂድ',
+    'player.email_link.go_home': 'ወደ ናይት ጌምስ ሂድ',
 
     'player.nav.label': 'ዋና',
     'player.nav.lobby': 'ሎቢ',
@@ -483,7 +486,7 @@ export const player: DictionaryPair = {
     'player.shell.balance_label': 'ቦርሳ፡ {amount} ሳንቲሞች',
     'player.shell.invites': 'ግብዣዎችና ጥያቄዎች',
     'player.shell.logout': 'ውጣ',
-    'player.shell.logout_confirm': 'በዚህ መሣሪያ ከቢንጎ ናይት መውጣት ይፈልጋሉ?',
+    'player.shell.logout_confirm': 'በዚህ መሣሪያ ከናይት ጌምስ መውጣት ይፈልጋሉ?',
     'player.shell.logout_in_game': 'በጨዋታ ሃብ ውስጥ ነዎት። ቢወጡም ቦታዎና ውርርድዎ በጨዋታው ይቆያሉ። ለማንኛውም ይውጡ?',
 
     'player.notify.invite': '{player} ወደ "{hub}" ጋብዞዎታል ({stake} ሳንቲሞች)።',
@@ -658,6 +661,9 @@ export const player: DictionaryPair = {
 
     'player.wallet.balance': 'ሊጫወቱበት የሚችሉት ቀሪ ሂሳብ',
     'player.wallet.returnable': 'ሊመለስ የሚችል',
+    'player.wallet.shared_games': 'ለሁሉም ጨዋታዎች አንድ ቦርሳ፦ ተመሳሳይ ሳንቲሞች ለቢንጎም ለዳማም ያገለግላሉ።',
+    'player.wallet.game_bingo': 'ቢንጎ',
+    'player.wallet.game_dama': 'ዳማ',
     'player.wallet.buy': 'ሳንቲም ግዛ',
     'player.wallet.return': 'ሳንቲም መልስ',
     'player.wallet.buy_title': 'ሳንቲም ይግዙ',

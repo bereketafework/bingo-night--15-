@@ -4,7 +4,7 @@
 import type { EconomyConfig, WalletBucket } from '../../v2/shared/config';
 import { RETURN_REMARK_MAX_LENGTH, RETURN_REMARK_MIN_LENGTH } from '../../v2/shared/config';
 import type { CoinRequest, Paged, WalletBalances, WalletMovement } from '../../v2/shared/types';
-import { Accounts, type Actor, getPlayerBalances, lockLedger, type PlayerBalances, postTransaction, SYSTEM_ACTOR } from './ledger';
+import { Accounts, type AccountRef, type Actor, getPlayerBalances, lockLedger, type PlayerBalances, postTransaction, SYSTEM_ACTOR } from './ledger';
 import { iso, num, pool, withTransaction, type Db, type Tx } from './db';
 import { AppError, badRequest, conflict, forbidden, InsufficientFundsError, notFound } from './errors';
 import { audit, type StaffActor } from './audit';
@@ -52,24 +52,40 @@ export async function grantSignupBonus(tx: Tx, playerId: string, amount: number)
   });
 }
 
-// --- Stakes, refunds and payouts (used by hubs) ---
+// --- Stakes, refunds and payouts (bingo hubs and Dama matches share one wallet) ---
 
 export type StakeBreakdown = Record<WalletBucket, number>;
 
-/** Moves `amount` from the player's buckets into the hub escrow. Returns which buckets paid. */
-export async function stakeIntoEscrow(
+/** Where staked coins wait until a game is settled: a hub's or a Dama match's escrow. */
+export interface StakeTarget {
+  escrow: AccountRef;
+  reference: { type: 'hub' | 'dama'; id: string };
+}
+
+export const hubTarget = (hubId: string): StakeTarget => ({ escrow: Accounts.escrow(hubId), reference: { type: 'hub', id: hubId } });
+export const damaTarget = (matchId: string): StakeTarget => ({
+  escrow: Accounts.damaEscrow(matchId),
+  reference: { type: 'dama', id: matchId },
+});
+
+export const stakeTotal = (b: StakeBreakdown | null | undefined): number => (b ? b.bonus + b.purchased + b.winnings : 0);
+
+/**
+ * Moves `amount` from the player's spendable buckets into `target`'s escrow, bonus
+ * coins first. `key` makes the posting idempotent. Returns which buckets paid.
+ */
+export async function stakeInto(
   tx: Tx,
   player: { id: string; name: string },
-  hubId: string,
-  entryId: string,
+  target: StakeTarget,
+  key: string,
   amount: number,
+  shortMessage: (amount: number, spendable: number) => string,
 ): Promise<StakeBreakdown> {
   await lockLedger(tx);
   const balances = await getPlayerBalances(tx, player.id);
   const spendable = balances.bonus + balances.purchased + balances.winnings;
-  if (spendable < amount) {
-    throw new InsufficientFundsError(`This hub's stake is ${amount} coins, but you have ${spendable}.`);
-  }
+  if (spendable < amount) throw new InsufficientFundsError(shortMessage(amount, spendable));
   const breakdown: StakeBreakdown = { bonus: 0, purchased: 0, winnings: 0 };
   let remaining = amount;
   for (const bucket of STAKE_ORDER) {
@@ -79,65 +95,85 @@ export async function stakeIntoEscrow(
   }
   await postTransaction(tx, {
     type: 'stake',
-    idempotencyKey: `stake:${entryId}`,
+    idempotencyKey: key,
     actor: playerActor(player),
-    reference: { type: 'hub', id: hubId },
+    reference: target.reference,
     postings: [
       ...STAKE_ORDER.filter((b) => breakdown[b] > 0).map((b) => ({ account: Accounts.player(player.id, b), amount: -breakdown[b] })),
-      { account: Accounts.escrow(hubId), amount },
+      { account: target.escrow, amount },
     ],
   });
   return breakdown;
 }
 
-/** Returns a seat's stake from escrow to exactly the buckets it came from. */
-export async function refundEntry(
+/** Returns a stake from escrow to exactly the buckets it came from. */
+export async function refundStake(
   tx: Tx,
-  entry: { id: string; playerId: string; hubId: string; breakdown: StakeBreakdown },
+  target: StakeTarget,
+  key: string,
+  playerId: string,
+  breakdown: StakeBreakdown,
   actor: Actor,
   memo: string,
 ): Promise<void> {
-  const total = entry.breakdown.bonus + entry.breakdown.purchased + entry.breakdown.winnings;
+  const total = stakeTotal(breakdown);
   if (total <= 0) return;
   await postTransaction(tx, {
     type: 'refund',
-    idempotencyKey: `refund:${entry.id}`,
+    idempotencyKey: key,
     actor,
-    reference: { type: 'hub', id: entry.hubId },
+    reference: target.reference,
     memo,
     postings: [
-      { account: Accounts.escrow(entry.hubId), amount: -total },
-      ...STAKE_ORDER.filter((b) => entry.breakdown[b] > 0).map((b) => ({
-        account: Accounts.player(entry.playerId, b),
-        amount: entry.breakdown[b],
-      })),
+      { account: target.escrow, amount: -total },
+      ...STAKE_ORDER.filter((b) => breakdown[b] > 0).map((b) => ({ account: Accounts.player(playerId, b), amount: breakdown[b] })),
     ],
   });
 }
 
 /** Pays winners from escrow (into winnings) and sends the house fee plus rounding remainder to the vault. */
-export async function settlePot(
+export async function settleEscrow(
   tx: Tx,
-  hubId: string,
+  target: StakeTarget,
+  key: string,
   pot: number,
   payouts: { playerId: string; amount: number }[],
   toVault: number,
+  memo: string,
 ): Promise<void> {
   const paid = payouts.reduce((total, p) => total + p.amount, 0);
-  if (paid + toVault !== pot) throw new Error(`Settlement for hub ${hubId} does not add up (${paid} + ${toVault} != ${pot})`);
+  if (paid + toVault !== pot) {
+    throw new Error(`Settlement for ${target.reference.type} ${target.reference.id} does not add up (${paid} + ${toVault} != ${pot})`);
+  }
   await postTransaction(tx, {
     type: 'payout',
-    idempotencyKey: `payout:${hubId}`,
+    idempotencyKey: key,
     actor: SYSTEM_ACTOR,
-    reference: { type: 'hub', id: hubId },
-    memo: 'Game settled',
+    reference: target.reference,
+    memo,
     postings: [
-      { account: Accounts.escrow(hubId), amount: -pot },
-      ...payouts.map((p) => ({ account: Accounts.player(p.playerId, 'winnings'), amount: p.amount })),
+      { account: target.escrow, amount: -pot },
+      ...payouts.filter((p) => p.amount > 0).map((p) => ({ account: Accounts.player(p.playerId, 'winnings'), amount: p.amount })),
       ...(toVault > 0 ? [{ account: Accounts.vault, amount: toVault }] : []),
     ],
   });
 }
+
+/** Moves `amount` from the player's buckets into the hub escrow. Returns which buckets paid. */
+export const stakeIntoEscrow = (tx: Tx, player: { id: string; name: string }, hubId: string, entryId: string, amount: number) =>
+  stakeInto(tx, player, hubTarget(hubId), `stake:${entryId}`, amount, (a, spendable) => `This hub's stake is ${a} coins, but you have ${spendable}.`);
+
+/** Returns a seat's stake from escrow to exactly the buckets it came from. */
+export const refundEntry = (
+  tx: Tx,
+  entry: { id: string; playerId: string; hubId: string; breakdown: StakeBreakdown },
+  actor: Actor,
+  memo: string,
+) => refundStake(tx, hubTarget(entry.hubId), `refund:${entry.id}`, entry.playerId, entry.breakdown, actor, memo);
+
+/** Settles a finished hub. */
+export const settlePot = (tx: Tx, hubId: string, pot: number, payouts: { playerId: string; amount: number }[], toVault: number) =>
+  settleEscrow(tx, hubTarget(hubId), `payout:${hubId}`, pot, payouts, toVault, 'Game settled');
 
 // --- Coin requests ---
 
@@ -256,6 +292,7 @@ export async function createReturnRequest(
   input: { amount: unknown; note?: unknown; idempotencyKey?: unknown },
 ): Promise<CoinRequest> {
   const config = await getConfig();
+  if (!config.returnsEnabled) throw forbidden('Returning coins is turned off right now.', 'RETURNS_DISABLED');
   const amount = parseAmount(input.amount);
   const key = idempotencyKeyOf(input.idempotencyKey);
   const note = cleanText(input.note, RETURN_REMARK_MAX_LENGTH);
