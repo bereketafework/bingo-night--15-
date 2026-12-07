@@ -21,6 +21,15 @@ import { Callout, ErrorBlock, LoadingBlock, TextAreaField, ToggleField, useResou
 
 type Key = keyof EconomyConfig;
 
+/** A Dama piece, for the Dama settings section. */
+const DamaIcon: React.FC<{ className?: string }> = ({ className }) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.6} className={className} aria-hidden="true">
+    <ellipse cx="12" cy="14.5" rx="8" ry="3.5" />
+    <path d="M4 14.5v-3c0-1.9 3.6-3.5 8-3.5s8 1.6 8 3.5v3" />
+    <ellipse cx="12" cy="11.5" rx="4" ry="1.6" />
+  </svg>
+);
+
 // --- Field components ---
 
 const NumberSetting: React.FC<{
@@ -343,6 +352,11 @@ const SettingsTab: React.FC = () => {
         <PatternsEditor value={draft.enabledPatterns} onChange={(v) => set('enabledPatterns', v)} />
       </Section>
 
+      <Section icon={<DamaIcon />} title={t('admin.settings.dama')} description={t('admin.settings.dama_hint')}>
+        <Toggle field="damaStakesEnabled" draft={draft} set={set} />
+        <Toggle field="damaFeeOnDraw" draft={draft} set={set} />
+      </Section>
+
       <Section icon={<StakeIcon />} title={t('admin.settings.buying')} description={t('admin.settings.buying_hint')}>
         <NumberSetting field="purchaseMin" value={draft.purchaseMin} onChange={(v) => set('purchaseMin', v)} min={1} />
         <NumberSetting field="purchaseMax" value={draft.purchaseMax} onChange={(v) => set('purchaseMax', v)} min={1} />
@@ -360,6 +374,7 @@ const SettingsTab: React.FC = () => {
       </Section>
 
       <Section icon={<PrizeIcon />} title={t('admin.settings.returning')} description={t('admin.settings.returning_hint')}>
+        <Toggle field="returnsEnabled" draft={draft} set={set} />
         <ReturnableEditor value={draft.returnableBuckets} onChange={(v) => set('returnableBuckets', v)} />
         <NumberSetting field="returnMin" value={draft.returnMin} onChange={(v) => set('returnMin', v)} min={1} />
         <NumberSetting field="returnMax" value={draft.returnMax} onChange={(v) => set('returnMax', v)} min={1} />

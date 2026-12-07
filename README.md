@@ -1,9 +1,9 @@
-# Bingo Night
+# Night Games
 
 Real-time multiplayer bingo, in two versions that ship together. Only one is served to players at a time, and a Super Admin can switch between them at any moment ([Choosing a version](#choosing-a-version)).
 
 - **Version 1 - venue games.** A manager hosts a game, players join from their phones with a 4-digit Game ID (or a join link), and numbers are called automatically or by hand, with voice in English or Amharic. Admins get revenue reports and user management.
-- **Version 2 - game hubs and coins.** Players register, see who is online, create or join game hubs and play for Bingo Night Coins. The server calls the numbers, detects winners and pays out from a tamper-evident coin ledger. Admins approve coin purchases and returns from the admin console at `/admin`.
+- **Version 2 - game hubs and coins.** Players register, see who is online, create or join game hubs and play for Night Games coins. The server calls the numbers, detects winners and pays out from a tamper-evident coin ledger. Admins approve coin purchases and returns from the admin console at `/admin`.
 
 ## Features (version 1)
 
@@ -23,7 +23,7 @@ Real-time multiplayer bingo, in two versions that ship together. Only one is ser
 - **Provably fair draws** - the draw order comes from a secret seed whose SHA-256 hash is shown before the game. The seed is revealed at the end, and the "Verify fairness" button recomputes the whole draw in the browser.
 - **Coins** - every new player gets 100 coins (configurable). Stakes are held in escrow until the game ends; the winner(s) get the pot minus a house fee (10% by default) that goes to the admin vault. Players buy coins by sending a request that an admin approves, and can return coins to the vault the same way (a return needs a written remark, e.g. how the player wants to be paid). The signup bonus can be staked but never returned. Winnings and purchased coins can be returned; a Super Admin chooses which.
 - **Admin console** (`/admin`, staff accounts) - overview of the coin supply, a queue of purchase and return requests, player search with every coin movement of a player, suspend/reactivate, live and past hubs (with cancel and refund), the full ledger with an integrity check, economy settings, an audit log and the version switch.
-- **English and Amharic** throughout, and the 3D Bingo Night Coin in the wallet.
+- **English and Amharic** throughout, and the 3D Night Games coin in the wallet.
 
 ## Choosing a version
 
@@ -75,15 +75,15 @@ Confirmation and sign-in links go out over SMTP. Add the settings to `.env.local
 
 | Provider | Settings |
 | --- | --- |
-| Gmail (turn on 2-step verification, then create an app password at myaccount.google.com/apppasswords) | `SMTP_HOST=smtp.gmail.com` `SMTP_PORT=587` `SMTP_USER=you@gmail.com` `SMTP_PASS=<16-letter app password>` `SMTP_FROM="Bingo Night <you@gmail.com>"` |
-| Brevo (free tier) | `SMTP_HOST=smtp-relay.brevo.com` `SMTP_PORT=587` `SMTP_USER=<SMTP login>` `SMTP_PASS=<SMTP key>` `SMTP_FROM="Bingo Night <a verified sender>"` |
+| Gmail (turn on 2-step verification, then create an app password at myaccount.google.com/apppasswords) | `SMTP_HOST=smtp.gmail.com` `SMTP_PORT=587` `SMTP_USER=you@gmail.com` `SMTP_PASS=<16-letter app password>` `SMTP_FROM="Night Games <you@gmail.com>"` |
+| Brevo (free tier) | `SMTP_HOST=smtp-relay.brevo.com` `SMTP_PORT=587` `SMTP_USER=<SMTP login>` `SMTP_PASS=<SMTP key>` `SMTP_FROM="Night Games <a verified sender>"` |
 | Any other provider (SendGrid, Mailgun, Amazon SES, your host) | Its SMTP host, port 587 (or 465 with `SMTP_SECURE=true`), username and password |
 
 Also set `APP_BASE_URL` to the address players open (e.g. `http://192.168.1.10:3000` on a LAN, or your domain). Links in emails use it, so a link opened on a phone must not point to `localhost`.
 
 ### Playing on a local network
 
-The server includes its own PeerJS signalling server (`/peerjs`), so a game only needs the machine running Bingo Night: players open `http://<host-computer-ip>:3000` (or the join link shown in the lobby) on the same Wi-Fi. When the app is hosted somewhere without WebSocket support, it falls back to the public PeerJS cloud.
+The server includes its own PeerJS signalling server (`/peerjs`), so a game only needs the machine running Night Games: players open `http://<host-computer-ip>:3000` (or the join link shown in the lobby) on the same Wi-Fi. When the app is hosted somewhere without WebSocket support, it falls back to the public PeerJS cloud.
 
 ## Run with Docker
 

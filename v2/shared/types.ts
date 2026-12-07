@@ -1,6 +1,7 @@
 // Data shapes exchanged between the version 2 server and client (REST + WebSocket).
 import type { BingoCard } from '../../types';
 import type { CallSpeed, PublicEconomyConfig, WalletBucket } from './config';
+import type { DamaMatchSummary, DamaMatchView, DamaSnapshot } from './dama/match';
 
 export type AppVersion = 'v1' | 'v2';
 
@@ -262,6 +263,8 @@ export interface OnlinePlayer {
   name: string;
   status: 'idle' | 'waiting' | 'playing';
   hubId: string | null;
+  /** Dama: waiting for an opponent, or playing a match. */
+  dama: 'idle' | 'waiting' | 'playing';
 }
 
 export type NotificationKind =
@@ -276,7 +279,10 @@ export type NotificationKind =
   | 'game_won'
   | 'game_lost'
   | 'account_suspended'
-  | 'balance_adjusted';
+  | 'balance_adjusted'
+  | 'dama_challenge'
+  | 'dama_declined'
+  | 'dama_joined';
 
 export interface PlayerNotification {
   id: string;
@@ -286,6 +292,8 @@ export interface PlayerNotification {
   params: Record<string, string | number>;
   hubId?: string;
   requestId?: string;
+  /** Dama match the notification is about. */
+  matchId?: string;
 }
 
 // --- WebSocket messages (server -> client) ---
@@ -300,6 +308,7 @@ export type ServerMessage =
       currentHub: HubDetail | null;
       invites: HubJoinRequest[];
       config: PublicEconomyConfig;
+      dama: DamaSnapshot;
     }
   | { type: 'online'; players: OnlinePlayer[] }
   | { type: 'hubs'; hubs: HubSummary[] }
@@ -311,6 +320,9 @@ export type ServerMessage =
   | { type: 'notify'; notification: PlayerNotification }
   | { type: 'config'; config: PublicEconomyConfig }
   | { type: 'profile'; player: PlayerProfile }
+  | { type: 'dama'; match: DamaMatchView }
+  | { type: 'dama_open'; matches: DamaMatchSummary[] }
+  | { type: 'dama_challenges'; challenges: DamaMatchSummary[] }
   | { type: 'session_ended'; reason: 'logout' | 'suspended' | 'revoked' | 'version_switched' }
   | { type: 'pong' };
 
@@ -376,7 +388,7 @@ export interface AdminPlayerDetail extends AdminPlayerRow {
 export interface LedgerEntryView {
   accountCode: string;
   accountKind: AccountKind;
-  ownerType: 'player' | 'system' | 'hub';
+  ownerType: 'player' | 'system' | 'hub' | 'dama';
   ownerId: string | null;
   ownerName: string | null;
   amount: number;

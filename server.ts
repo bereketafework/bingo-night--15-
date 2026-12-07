@@ -9,6 +9,7 @@ import { isDbConfigured } from "./server/db";
 import { createRealtime, V2_WS_PATH } from "./server/v2/realtime";
 import { initV2 } from "./server/v2/routes";
 import { stopEngine } from "./server/v2/engine";
+import { stopDama } from "./server/v2/dama";
 import { reportEmailStatus } from "./server/v2/mailer";
 
 /** Where the self-hosted PeerJS signalling server lives (the client probes it). */
@@ -101,6 +102,7 @@ async function startServer() {
   // Graceful shutdown: stop calling numbers (running games resume on the next start).
   const shutdown = () => {
     stopEngine();
+    stopDama();
     realtime.close();
     server.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 5000).unref();

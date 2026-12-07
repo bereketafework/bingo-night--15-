@@ -27,6 +27,8 @@ import type {
   WalletBalances,
   WalletMovement,
 } from '../shared/types';
+import type { CreateDamaMatchInput, DamaHistoryItem, DamaMatchView, DamaSnapshot, DamaTakeBackChoice } from '../shared/dama/match';
+import type { DamaAction } from '../shared/dama/rules';
 import { clearSession as clearStaffSession, loadSession as loadStaffSession } from '../../services/api';
 import type { BingoCard } from '../../types';
 
@@ -208,6 +210,29 @@ export const playerApi = {
     call<SavedCard>(`/cards/${enc(id)}`, { method: 'PATCH', body: input }),
   deleteCard: (id: string) => call<{ ok: true }>(`/cards/${enc(id)}`, { method: 'DELETE' }),
   history: (cursor?: string | null) => call<Paged<GameHistoryItem>>(`/history${query({ cursor })}`),
+};
+
+// --- Dama (two-player matches) ---
+
+const match = (id: string, action: string, body?: unknown) =>
+  call<DamaMatchView>(`/dama/matches/${enc(id)}/${action}`, { method: 'POST', body });
+
+export const damaApi = {
+  snapshot: () => call<DamaSnapshot>('/dama'),
+  history: () => call<DamaHistoryItem[]>('/dama/history'),
+  create: (input: CreateDamaMatchInput) => call<DamaMatchView>('/dama/matches', { method: 'POST', body: input }),
+  get: (id: string) => call<DamaMatchView>(`/dama/matches/${enc(id)}`),
+  /** Join an open match by id, or any open match by its code. */
+  join: (idOrCode: string) => match(idOrCode, 'join'),
+  cancel: (id: string) => call<{ ok: true }>(`/dama/matches/${enc(id)}/cancel`, { method: 'POST' }),
+  decline: (id: string) => call<{ ok: true }>(`/dama/matches/${enc(id)}/decline`, { method: 'POST' }),
+  /** `ply` is the move number the board showed, so a stale or repeated submit is refused. */
+  play: (id: string, ply: number, action: DamaAction) => match(id, 'move', { ply, action }),
+  resign: (id: string) => match(id, 'resign'),
+  draw: (id: string, choice: 'offer' | 'accept' | 'decline') => match(id, 'draw', { choice }),
+  takeBack: (id: string, choice: DamaTakeBackChoice) => match(id, 'takeback', { choice }),
+  claim: (id: string) => match(id, 'claim'),
+  rematch: (id: string) => match(id, 'rematch'),
 };
 
 // --- Admin API (staff session) ---

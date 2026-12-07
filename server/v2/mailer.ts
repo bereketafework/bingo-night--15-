@@ -72,24 +72,24 @@ export async function sendMagicLinkEmail(input: {
 }): Promise<void> {
   const { subject, action, intro } = {
     verify: {
-      subject: 'Confirm your email for Bingo Night',
+      subject: 'Confirm your email for Night Games',
       action: 'Confirm email',
-      intro: 'Confirm this email address for your Bingo Night account.',
+      intro: 'Confirm this email address for your Night Games account.',
     },
     login: {
-      subject: 'Your Bingo Night sign-in link',
+      subject: 'Your Night Games sign-in link',
       action: 'Sign in',
-      intro: 'Use this link to sign in to your Bingo Night account.',
+      intro: 'Use this link to sign in to your Night Games account.',
     },
     reset: {
-      subject: 'Reset your Bingo Night password',
+      subject: 'Reset your Night Games password',
       action: 'Choose a new password',
-      intro: 'Someone asked to reset the password of your Bingo Night account. Open this link to choose a new one. Until you do, your password stays the same.',
+      intro: 'Someone asked to reset the password of your Night Games account. Open this link to choose a new one. Until you do, your password stays the same.',
     },
   }[input.purpose];
   const text = `Hi ${input.name},\n\n${intro}\n\n${input.link}\n\nThe link works once and expires in ${input.expiresMinutes} minutes. If you did not ask for it, ignore this email.\n`;
   const html = `<div style="font-family:system-ui,sans-serif;max-width:480px;margin:auto;padding:24px;color:#111">
-  <h2 style="margin:0 0 12px">Bingo Night</h2>
+  <h2 style="margin:0 0 12px">Night Games</h2>
   <p>Hi ${escapeHtml(input.name)},</p>
   <p>${intro}</p>
   <p style="margin:24px 0"><a href="${escapeHtml(input.link)}" style="background:#fbbf24;color:#111;padding:12px 20px;border-radius:10px;text-decoration:none;font-weight:700">${action}</a></p>
@@ -103,7 +103,7 @@ export async function sendMagicLinkEmail(input: {
     return;
   }
   await transport.sendMail({
-    from: process.env.SMTP_FROM || process.env.SMTP_USER || 'Bingo Night <no-reply@localhost>',
+    from: process.env.SMTP_FROM || process.env.SMTP_USER || 'Night Games <no-reply@localhost>',
     to: input.to,
     subject,
     text,

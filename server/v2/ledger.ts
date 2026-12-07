@@ -20,7 +20,7 @@ import { AppError } from './errors';
 
 export interface AccountRef {
   code: string;
-  ownerType: 'player' | 'system' | 'hub';
+  ownerType: 'player' | 'system' | 'hub' | 'dama';
   ownerId: string | null;
   kind: AccountKind;
   allowNegative?: boolean;
@@ -34,6 +34,7 @@ export const Accounts = {
     kind,
   }),
   escrow: (hubId: string): AccountRef => ({ code: `hub:${hubId}:escrow`, ownerType: 'hub', ownerId: hubId, kind: 'escrow' }),
+  damaEscrow: (matchId: string): AccountRef => ({ code: `dama:${matchId}:escrow`, ownerType: 'dama', ownerId: matchId, kind: 'escrow' }),
   issuance: { code: 'system:issuance', ownerType: 'system', ownerId: null, kind: 'issuance', allowNegative: true } as AccountRef,
   vault: { code: 'system:vault', ownerType: 'system', ownerId: null, kind: 'vault' } as AccountRef,
 };
@@ -415,12 +416,27 @@ export async function verifyLedger(): Promise<IntegrityReport> {
   const { rows: escrowMismatch } = await db.query(`
     SELECT h.id, h.status, a.balance, coalesce(e.staked, 0) AS staked
       FROM v2_accounts a
-      JOIN v2_hubs h ON h.id::text = a.owner_id
+      JOIN v2_hubs h ON a.owner_type = 'hub' AND h.id::text = a.owner_id
       LEFT JOIN (SELECT hub_id, sum(stake_bonus + stake_purchased + stake_winnings) AS staked
                    FROM v2_hub_entries WHERE status = 'active' GROUP BY hub_id) e ON e.hub_id = h.id
      WHERE a.kind = 'escrow' AND a.balance <> CASE WHEN h.status IN ('waiting', 'running') THEN coalesce(e.staked, 0) ELSE 0 END`);
   for (const row of escrowMismatch) {
     report(`Hub ${row.id} (${row.status}): escrow holds ${row.balance} coins, expected ${row.status === 'waiting' || row.status === 'running' ? row.staked : 0}.`);
+  }
+
+  // A Dama escrow holds the stakes of the seats taken while the match is open or running.
+  const { rows: damaMismatch } = await db.query(`
+    SELECT m.id, m.status, a.balance, x.expected
+      FROM v2_accounts a
+      JOIN v2_dama_matches m ON a.owner_type = 'dama' AND m.id::text = a.owner_id
+      CROSS JOIN LATERAL (
+        SELECT CASE WHEN m.status IN ('waiting', 'active') THEN
+                 coalesce((SELECT sum(value::bigint) FROM jsonb_each_text(coalesce(m.light_stake, '{}'::jsonb))), 0) +
+                 coalesce((SELECT sum(value::bigint) FROM jsonb_each_text(coalesce(m.dark_stake, '{}'::jsonb))), 0)
+               ELSE 0 END AS expected) x
+     WHERE a.kind = 'escrow' AND a.balance <> x.expected`);
+  for (const row of damaMismatch) {
+    report(`Dama match ${row.id} (${row.status}): escrow holds ${row.balance} coins, expected ${row.expected}.`);
   }
 
   const result: IntegrityReport = {

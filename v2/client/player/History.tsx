@@ -1,14 +1,42 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import type { GameHistoryItem } from '../../shared/types';
 import { GamepadIcon } from '../../../components/icons';
-import { Badge, Button, EmptyState, Panel, Spinner } from '../../../components/ui';
+import { Badge, Button, EmptyState, Panel, SegmentedControl, Spinner } from '../../../components/ui';
 import { playerApi } from '../api';
 import { useV2Text } from '../i18n';
 import { CoinAmount } from '../components/Coin';
 import { ErrorBox, usePatternName } from './shared';
+import DamaHistory from './dama/DamaHistory';
+import type { GameKind } from './GameSwitcher';
 
-/** Past and current games with their results. */
-const History: React.FC = () => {
+/** Past games of either game, Bingo or Dama. */
+const History: React.FC<{ game: GameKind }> = ({ game }) => {
+  const { t } = useV2Text();
+  const [shown, setShown] = useState<GameKind>(game);
+  return (
+    <div className="mx-auto max-w-3xl space-y-5">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="font-display text-2xl font-extrabold tracking-tight text-white sm:text-3xl">{t('player.history.title')}</h1>
+          <p className="mt-1 text-sm text-gray-400">{t('player.history.subtitle')}</p>
+        </div>
+        <SegmentedControl
+          label={t('player.history.games')}
+          value={shown}
+          onChange={setShown}
+          options={[
+            { value: 'bingo', label: t('game.bingo') },
+            { value: 'dama', label: t('game.dama') },
+          ]}
+        />
+      </div>
+      {shown === 'bingo' ? <BingoHistory /> : <DamaHistory />}
+    </div>
+  );
+};
+
+/** Past and current Bingo games with their results. */
+const BingoHistory: React.FC = () => {
   const { t, dateTime, errorText } = useV2Text();
   const patternName = usePatternName();
   const [items, setItems] = useState<GameHistoryItem[] | null>(null);
@@ -46,11 +74,8 @@ const History: React.FC = () => {
   const wins = items?.filter((i) => i.isWinner).length ?? 0;
 
   return (
-    <div className="mx-auto max-w-3xl space-y-5">
-      <div>
-        <h1 className="font-display text-2xl font-extrabold tracking-tight text-white sm:text-3xl">{t('player.history.title')}</h1>
-        <p className="mt-1 text-sm text-gray-400">{items ? t('player.history.summary', { games: items.length, wins }) : t('player.history.subtitle')}</p>
-      </div>
+    <div className="space-y-3">
+      {items && <p className="text-sm text-gray-400">{t('player.history.summary', { games: items.length, wins })}</p>}
       <Panel className="p-2 sm:p-3">
         {error && !items ? (
           <div className="p-3">

@@ -53,6 +53,12 @@ export interface EconomyConfig {
   /** How many cards a player can keep in "My cards". */
   maxSavedCards: number;
 
+  // --- Dama ---
+  /** Dama matches may be played for coins (same wallet and stake amounts as hubs). */
+  damaStakesEnabled: boolean;
+  /** Take the house fee from a drawn staked match; otherwise both stakes are refunded in full. */
+  damaFeeOnDraw: boolean;
+
   // --- Buying coins ---
   purchaseMin: number;
   purchaseMax: number;
@@ -63,6 +69,8 @@ export interface EconomyConfig {
   paymentInstructions: string;
 
   // --- Returning coins ---
+  /** Players may return coins to the admin. Off hides the Return button and refuses requests. */
+  returnsEnabled: boolean;
   returnMin: number;
   returnMax: number;
   returnMaxPending: number;
@@ -96,12 +104,16 @@ export const DEFAULT_ECONOMY_CONFIG: EconomyConfig = {
   customCardsEnabled: true,
   maxSavedCards: 20,
 
+  damaStakesEnabled: true,
+  damaFeeOnDraw: false,
+
   purchaseMin: 10,
   purchaseMax: 100_000,
   purchaseMaxPending: 3,
   purchaseSuperAdminAbove: 10_000,
   paymentInstructions: '',
 
+  returnsEnabled: true,
   returnMin: 50,
   returnMax: 100_000,
   returnMaxPending: 1,
@@ -194,6 +206,8 @@ export function validateEconomyConfig(
   need(typeof c.newHubsPaused === 'boolean', 'newHubsPaused must be true or false.');
   need(typeof c.customCardsEnabled === 'boolean', 'customCardsEnabled must be true or false.');
   need(isInt(c.maxSavedCards, 0, 200), 'Saved cards per player must be 0-200.');
+  need(typeof c.damaStakesEnabled === 'boolean', 'damaStakesEnabled must be true or false.');
+  need(typeof c.damaFeeOnDraw === 'boolean', 'damaFeeOnDraw must be true or false.');
 
   need(isInt(c.purchaseMin, 1, MAX_COIN_AMOUNT), 'Minimum purchase must be at least 1.');
   need(isInt(c.purchaseMax, 1, MAX_COIN_AMOUNT) && c.purchaseMax >= c.purchaseMin, 'Maximum purchase must be at least the minimum.');
@@ -201,6 +215,7 @@ export function validateEconomyConfig(
   need(isInt(c.purchaseSuperAdminAbove, 0, MAX_COIN_AMOUNT), 'Purchase Super Admin threshold must be 0 or more.');
   need(typeof c.paymentInstructions === 'string' && c.paymentInstructions.length <= 2000, 'Payment instructions must be at most 2000 characters.');
 
+  need(typeof c.returnsEnabled === 'boolean', 'returnsEnabled must be true or false.');
   need(isInt(c.returnMin, 1, MAX_COIN_AMOUNT), 'Minimum return must be at least 1.');
   need(isInt(c.returnMax, 1, MAX_COIN_AMOUNT) && c.returnMax >= c.returnMin, 'Maximum return must be at least the minimum.');
   need(isInt(c.returnMaxPending, 1, 50), 'Pending return requests per player must be 1-50.');
@@ -239,9 +254,12 @@ export type PublicEconomyConfig = Pick<
   | 'newHubsPaused'
   | 'customCardsEnabled'
   | 'maxSavedCards'
+  | 'damaStakesEnabled'
+  | 'damaFeeOnDraw'
   | 'purchaseMin'
   | 'purchaseMax'
   | 'paymentInstructions'
+  | 'returnsEnabled'
   | 'returnMin'
   | 'returnMax'
   | 'returnDailyLimit'

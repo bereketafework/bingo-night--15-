@@ -37,6 +37,13 @@ const EntryOwner: React.FC<{ entry: LedgerEntryView }> = ({ entry }) => {
       </button>
     );
   }
+  if (entry.ownerType === 'dama') {
+    return (
+      <span className="truncate font-medium text-teal-200" title={entry.accountCode}>
+        {entry.ownerName ?? t('admin.ref.dama')}
+      </span>
+    );
+  }
   return <span className="font-medium text-violet-200">{t('admin.account.system')}</span>;
 };
 

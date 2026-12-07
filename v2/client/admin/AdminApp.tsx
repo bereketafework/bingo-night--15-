@@ -36,6 +36,7 @@ const LedgerTab = lazy(() => import('./LedgerTab'));
 const SettingsTab = lazy(() => import('./SettingsTab'));
 const AuditTab = lazy(() => import('./AuditTab'));
 const VersionSwitchPanel = lazy(() => import('./VersionSwitchPanel'));
+const GameSwitchesPanel = lazy(() => import('./GameSwitchesPanel'));
 
 const TABS: { id: AdminTab; label: string; icon: React.ReactNode; superAdmin?: boolean }[] = [
   { id: 'overview', label: 'admin.tab.overview', icon: <ChartBarIcon /> },
@@ -148,7 +149,12 @@ const Console: React.FC<{ user: User; appConfig: AppConfigResponse; onLogout: ()
               {tab === 'ledger' && isSuperAdmin && <LedgerTab />}
               {tab === 'settings' && isSuperAdmin && <SettingsTab />}
               {tab === 'audit' && isSuperAdmin && <AuditTab />}
-              {tab === 'version' && isSuperAdmin && <VersionSwitchPanel />}
+              {tab === 'version' && isSuperAdmin && (
+                <div className="space-y-6">
+                  <VersionSwitchPanel />
+                  <GameSwitchesPanel />
+                </div>
+              )}
             </Suspense>
           </div>
         </main>

@@ -14,6 +14,7 @@ import { presence } from './state';
 import { authenticateSession, getProfile } from './players';
 import { getWallet } from './wallet';
 import { currentHubId, getHubDetail, listInvitesFor, listLobbyHubs } from './hubs';
+import * as dama from './dama';
 import { getConfig } from './config';
 import { isV2Active } from '../appVersion';
 
@@ -71,10 +72,15 @@ async function computeOnline(): Promise<OnlinePlayer[]> {
   const ids = presence.onlineIds().slice(0, MAX_ONLINE_LISTED);
   if (ids.length === 0) return [];
   const { rows } = await pool().query(
-    `SELECT p.id, p.name, e.hub_id, h.status AS hub_status
+    `SELECT p.id, p.name, e.hub_id, h.status AS hub_status, dm.status AS dama_status
        FROM v2_players p
        LEFT JOIN v2_hub_entries e ON e.player_id = p.id AND e.status = 'active'
        LEFT JOIN v2_hubs h ON h.id = e.hub_id
+       LEFT JOIN LATERAL (
+         SELECT m.status FROM v2_dama_matches m
+          WHERE m.status IN ('waiting', 'active') AND (m.light_id = p.id OR m.dark_id = p.id)
+          LIMIT 1
+       ) dm ON true
       WHERE p.id::text = ANY($1) AND p.status = 'active'
       ORDER BY p.name`,
     [ids],
@@ -84,6 +90,7 @@ async function computeOnline(): Promise<OnlinePlayer[]> {
     name: r.name,
     hubId: r.hub_id,
     status: r.hub_status === 'running' ? 'playing' : r.hub_status === 'waiting' ? 'waiting' : 'idle',
+    dama: r.dama_status === 'active' ? 'playing' : r.dama_status === 'waiting' ? 'waiting' : 'idle',
   }));
 }
 
@@ -95,6 +102,39 @@ const broadcastOnline = debounce(async () => {
 const broadcastLobby = debounce(async () => {
   broadcast({ type: 'hubs', hubs: await listLobbyHubs() });
 }, 250);
+
+const broadcastDamaOpen = debounce(async () => {
+  broadcast({ type: 'dama_open', matches: await dama.listOpenMatches() });
+}, 250);
+
+/** Sends both players of a Dama match their own view of it. */
+async function pushDama(matchId: string): Promise<void> {
+  const { rows } = await pool().query('SELECT light_id, dark_id FROM v2_dama_matches WHERE id = $1', [matchId]);
+  if (!rows[0]) return;
+  for (const playerId of new Set([rows[0].light_id, rows[0].dark_id].filter(Boolean) as string[])) {
+    if (!byPlayer.has(playerId)) continue;
+    sendToPlayer(playerId, { type: 'dama', match: await dama.getMatchView(pool(), matchId, playerId) });
+  }
+}
+
+const pendingDama: string[] = [];
+const flushDama = debounce(async () => {
+  // In order, so a finished match is pushed before the rematch that follows it.
+  const ids = [...new Set(pendingDama.splice(0))];
+  for (const matchId of ids) await pushDama(matchId);
+}, 30);
+
+/** Tells a player's Dama opponent that they connected or dropped. */
+function announceDamaPresence(playerId: string): void {
+  dama
+    .currentMatchId(pool(), playerId)
+    .then((matchId) => {
+      if (!matchId) return;
+      pendingDama.push(matchId);
+      flushDama();
+    })
+    .catch(() => {});
+}
 
 const pendingHubs = new Set<string>();
 const flushHubs = debounce(async () => {
@@ -169,6 +209,21 @@ function subscribe(): void {
       client.ws.close(4001, reason);
     }
   });
+  events.on('dama', (matchId) => {
+    pendingDama.push(matchId);
+    flushDama();
+  });
+  events.on('damaLobby', () => {
+    broadcastDamaOpen();
+    broadcastOnline();
+  });
+  events.on('damaChallenges', (playerId) => {
+    if (!byPlayer.has(playerId)) return;
+    dama
+      .listChallengesFor(pool(), playerId)
+      .then((challenges) => sendToPlayer(playerId, { type: 'dama_challenges', challenges }))
+      .catch((err) => log('challenge push failed', err));
+  });
   events.on('config', () => {
     getConfig()
       .then((config) => broadcast({ type: 'config', config: publicConfig(config) }))
@@ -198,6 +253,7 @@ function register(client: Client, playerId: string): void {
       .query('SELECT hub_id FROM v2_hub_entries WHERE player_id = $1 AND status = $2', [playerId, 'active'])
       .then(({ rows }) => rows[0] && events.emit('hub', rows[0].hub_id))
       .catch(() => {});
+    announceDamaPresence(playerId);
   }
 }
 
@@ -213,18 +269,20 @@ function unregister(client: Client): void {
     currentHubId(pool(), playerId)
       .then((hubId) => hubId && events.emit('hub', hubId))
       .catch(() => {});
+    announceDamaPresence(playerId);
   }
 }
 
 async function sendHello(client: Client, playerId: string): Promise<void> {
   const db = pool();
-  const [player, wallet, hubs, hubId, invites, config] = await Promise.all([
+  const [player, wallet, hubs, hubId, invites, config, damaSnapshot] = await Promise.all([
     getProfile(db, playerId),
     getWallet(db, playerId),
     listLobbyHubs(),
     currentHubId(db, playerId),
     listInvitesFor(db, playerId),
     getConfig(),
+    dama.getSnapshot(db, playerId),
   ]);
   if (onlineCache.length === 0 || !onlineCache.some((p) => p.id === playerId)) onlineCache = await computeOnline();
   send(client, {
@@ -236,6 +294,7 @@ async function sendHello(client: Client, playerId: string): Promise<void> {
     currentHub: hubId ? await getHubDetail(db, hubId, playerId) : null,
     invites,
     config: publicConfig(config),
+    dama: damaSnapshot,
   });
 }
 
