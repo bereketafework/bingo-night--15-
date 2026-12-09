@@ -22,6 +22,16 @@ Real-time multiplayer bingo, in two versions that ship together. Only one is ser
 - **Server-run games** - the server calls the numbers and checks every card after each call. Everyone who completes the pattern on the same number splits the prize, so a slow tap or a dropped connection never costs a win.
 - **Provably fair draws** - the draw order comes from a secret seed whose SHA-256 hash is shown before the game. The seed is revealed at the end, and the "Verify fairness" button recomputes the whole draw in the browser.
 - **Coins** - every new player gets 100 coins (configurable). Stakes are held in escrow until the game ends; the winner(s) get the pot minus a house fee (10% by default) that goes to the admin vault. Players buy coins by sending a request that an admin approves, and can return coins to the vault the same way (a return needs a written remark, e.g. how the player wants to be paid). The signup bonus can be staked but never returned. Winnings and purchased coins can be returned; a Super Admin chooses which.
+- **Dama** - Ethiopian checkers against another player online (free or for coins), or against the computer.
+- **Karta** - the Ethiopian rummy games Konker and Seka for 2-5 players, online or against 1-4 computer players.
+  - **Konker** is played with two decks and four jokers. A player's first melds must be worth at least 41 points. Once a player has opened, they can lay off on anyone's melds and swap a joker for the exact card it stands for. Going out with all 14 cards at once is a clean Konker.
+  - **Seka** is played with one deck and no jokers. There is no opening minimum, and you lay off only on your own melds.
+  - **Table options:**
+    - the table creator chooses one round or elimination at 100, 200 or 300 points;
+    - Konker can add a called wild (a rank and colour) and table policing, where other players can call out a broken rule;
+    - Seka can play aces high.
+  - **Online tables** can be public or private (joined with a code). Players can invite others who are online, and a turn timer keeps the game moving. A table can be free or for coins: every seat stakes the same amount, and the winner takes the pot minus the house fee (a tie splits it). A Super Admin can switch coin tables on or off in the admin console.
+  - **Computer games** are kept on the device, with easy, medium and hard opponents.
 - **Admin console** (`/admin`, staff accounts) - overview of the coin supply, a queue of purchase and return requests, player search with every coin movement of a player, suspend/reactivate, live and past hubs (with cancel and refund), the full ledger with an integrity check, economy settings, an audit log and the version switch.
 - **English and Amharic** throughout, and the 3D Night Games coin in the wallet.
 
@@ -265,7 +275,7 @@ Version 2 keeps its game state in the database and runs one game engine per serv
 ## When something goes wrong
 
 - **No internet, or the server is down.** A page opened or reloaded in that state shows a Night Games page (English and Amharic) instead of the browser's error. It keeps checking and opens the app by itself when the server answers. This page comes from a service worker, which browsers allow only on `https://` and `localhost`, so a plain-HTTP LAN address shows the browser's own error instead. Inside the open app, a banner says when you are offline or the server is not answering, and when you are back.
-- **Accidental reloads.** Pull-to-refresh and double-tap zoom are off. While you are in a running Bingo game, a live Dama match, or hosting or playing a v1 game, the browser asks before reloading or closing the tab. Games run on the server, so after a reload you are back in your game; manual Bingo marks are kept for that tab.
+- **Accidental reloads.** Pull-to-refresh and double-tap zoom are off. While you are in a running Bingo game, a live Dama match or Karta table, or hosting or playing a v1 game, the browser asks before reloading or closing the tab. Games run on the server, so after a reload you are back in your game; manual Bingo marks are kept for that tab.
 - **Flaky network.** Requests time out instead of hanging. Reads, and coin requests that carry an idempotency key, retry by themselves, and the game socket reconnects with backoff.
 - **Server problems.** If PostgreSQL is unreachable, the API answers `503` ("try again") rather than a generic error, and players are never signed out because of it. Stray errors in background tasks are logged without stopping the server. A crash shuts down cleanly and exits, so Docker (`restart: unless-stopped`) starts it again and games resume.
 - **Health check.** `GET /api/health` answers `200 {"ok":true,"db":"up"}`, or `503` when the database cannot be reached. Point an uptime monitor at it.

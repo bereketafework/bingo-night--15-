@@ -174,14 +174,18 @@ const MovementRow: React.FC<{ movement: WalletMovement }> = ({ movement }) => {
       <div className="min-w-0">
         <p className="flex flex-wrap items-center gap-1.5 text-sm font-medium text-gray-100">
           {t(`tx.${movement.type}`)}
-          {(movement.referenceType === 'hub' || movement.referenceType === 'dama') && (
+          {(movement.referenceType === 'hub' || movement.referenceType === 'dama' || movement.referenceType === 'karta') && (
             <span
               className={cx(
                 'rounded-md px-1.5 py-px text-[10px] font-semibold tracking-wide uppercase',
-                movement.referenceType === 'dama' ? 'bg-teal-500/15 text-teal-200' : 'bg-amber-500/15 text-amber-200',
+                movement.referenceType === 'dama'
+                  ? 'bg-teal-500/15 text-teal-200'
+                  : movement.referenceType === 'karta'
+                    ? 'bg-emerald-500/15 text-emerald-200'
+                    : 'bg-amber-500/15 text-amber-200',
               )}
             >
-              {t(movement.referenceType === 'dama' ? 'player.wallet.game_dama' : 'player.wallet.game_bingo')}
+              {t(`player.wallet.game_${movement.referenceType === 'hub' ? 'bingo' : movement.referenceType}`)}
             </span>
           )}
         </p>

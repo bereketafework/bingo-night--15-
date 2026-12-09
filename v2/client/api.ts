@@ -29,6 +29,8 @@ import type {
 } from '../shared/types';
 import type { CreateDamaMatchInput, DamaHistoryItem, DamaMatchView, DamaSnapshot, DamaTakeBackChoice } from '../shared/dama/match';
 import type { DamaAction } from '../shared/dama/rules';
+import type { CreateKartaTableInput, KartaHistoryItem, KartaSnapshot, KartaTableView } from '../shared/karta/table';
+import type { KartaAction } from '../shared/karta/rules';
 import { clearSession as clearStaffSession, loadSession as loadStaffSession } from '../../services/api';
 import {
   RequestTimeoutError,
@@ -300,6 +302,28 @@ export const damaApi = {
   takeBack: (id: string, choice: DamaTakeBackChoice) => match(id, 'takeback', { choice }),
   claim: (id: string) => match(id, 'claim'),
   rematch: (id: string) => match(id, 'rematch'),
+};
+
+// --- Karta (Konker and Seka card tables) ---
+
+const kartaTable = (id: string, action: string, body?: unknown) =>
+  call<KartaTableView>(`/karta/tables/${enc(id)}/${action}`, { method: 'POST', body });
+
+export const kartaApi = {
+  snapshot: () => call<KartaSnapshot>('/karta'),
+  history: () => call<KartaHistoryItem[]>('/karta/history'),
+  create: (input: CreateKartaTableInput) => call<KartaTableView>('/karta/tables', { method: 'POST', body: input }),
+  get: (id: string) => call<KartaTableView>(`/karta/tables/${enc(id)}`),
+  /** Join an open table by id, or any open table by its code. */
+  join: (idOrCode: string) => kartaTable(idOrCode, 'join'),
+  start: (id: string) => kartaTable(id, 'start'),
+  leave: (id: string) => kartaTable(id, 'leave'),
+  invite: (id: string, playerId: string) => kartaTable(id, 'invite', { playerId }),
+  decline: (id: string) => call<{ ok: true }>(`/karta/tables/${enc(id)}/decline`, { method: 'POST' }),
+  act: (id: string, action: KartaAction) => kartaTable(id, 'action', { action }),
+  rematch: (id: string) => kartaTable(id, 'rematch'),
+  /** A quick reaction to everyone at the table. */
+  react: (id: string, reaction: string) => call<{ ok: true }>(`/karta/tables/${enc(id)}/react`, { method: 'POST', body: { reaction } }),
 };
 
 // --- Admin API (staff session) ---

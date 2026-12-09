@@ -30,6 +30,15 @@ const DamaIcon: React.FC<{ className?: string }> = ({ className }) => (
   </svg>
 );
 
+/** Two fanned cards, for the Karta settings section. */
+const KartaIcon: React.FC<{ className?: string }> = ({ className }) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinejoin="round" className={className} aria-hidden="true">
+    <rect x="3.5" y="5" width="10" height="14.5" rx="1.6" transform="rotate(-12 8.5 12.25)" />
+    <rect x="10" y="4" width="10" height="14.5" rx="1.6" transform="rotate(10 15 11.25)" />
+    <path d="M15 14.2s-2.6-1.6-2.6-3.3a1.3 1.3 0 0 1 2.6-.6 1.3 1.3 0 0 1 2.6.6c0 1.7-2.6 3.3-2.6 3.3Z" />
+  </svg>
+);
+
 // --- Field components ---
 
 const NumberSetting: React.FC<{
@@ -355,6 +364,10 @@ const SettingsTab: React.FC = () => {
       <Section icon={<DamaIcon />} title={t('admin.settings.dama')} description={t('admin.settings.dama_hint')}>
         <Toggle field="damaStakesEnabled" draft={draft} set={set} />
         <Toggle field="damaFeeOnDraw" draft={draft} set={set} />
+      </Section>
+
+      <Section icon={<KartaIcon />} title={t('admin.settings.karta')} description={t('admin.settings.karta_hint')}>
+        <Toggle field="kartaStakesEnabled" draft={draft} set={set} />
       </Section>
 
       <Section icon={<StakeIcon />} title={t('admin.settings.buying')} description={t('admin.settings.buying_hint')}>

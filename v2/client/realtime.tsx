@@ -4,6 +4,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import type { PublicEconomyConfig } from '../shared/config';
 import type { DamaMatchView, DamaSnapshot } from '../shared/dama/match';
+import type { KartaSnapshot, KartaTableView } from '../shared/karta/table';
 import type {
   HubDetail,
   HubJoinRequest,
@@ -34,7 +35,20 @@ export interface V2State {
   config: PublicEconomyConfig | null;
   /** Dama: my match (live, or finished until dismissed), open matches and challenges to me. */
   dama: DamaSnapshot;
+  /** Karta: my table (live, or finished until dismissed), open tables and invitations to me. */
+  karta: KartaSnapshot;
+  /** Quick reactions sent at Karta tables, newest last (a few are kept). */
+  kartaReactions: KartaReactionEvent[];
 }
+
+export interface KartaReactionEvent {
+  /** Counts up with every reaction received. */
+  id: number;
+  tableId: string;
+  seat: number;
+  reaction: string;
+}
+let reactionId = 0;
 
 type Action =
   | { type: 'status'; status: ConnectionStatus }
@@ -45,7 +59,9 @@ type Action =
   | { type: 'setPlayer'; player: PlayerProfile }
   | { type: 'dropNotification'; id: string }
   | { type: 'setDamaMatch'; match: DamaMatchView | null }
-  | { type: 'dismissDama' };
+  | { type: 'dismissDama' }
+  | { type: 'setKartaTable'; table: KartaTableView | null }
+  | { type: 'dismissKarta' };
 
 const initialState: V2State = {
   status: 'connecting',
@@ -59,6 +75,8 @@ const initialState: V2State = {
   notifications: [],
   config: null,
   dama: { current: null, open: [], challenges: [] },
+  karta: { current: null, open: [], invites: [] },
+  kartaReactions: [],
 };
 
 // Hubs the player closed after they ended; later pushes for them are ignored.
@@ -66,7 +84,27 @@ const dismissed = new Set<string>();
 // The same for Dama matches.
 const dismissedDama = new Set<string>();
 
-const isLive = (match: DamaMatchView) => match.status === 'waiting' || match.status === 'active';
+// The same for Karta tables.
+const dismissedKarta = new Set<string>();
+
+const isLive = (match: { status: string }) => match.status === 'waiting' || match.status === 'active';
+const STATUS_ORDER: Record<string, number> = { waiting: 0, active: 1, finished: 2, cancelled: 2 };
+
+/** Which table a pushed view should leave on screen. */
+function nextKartaCurrent(current: KartaTableView | null, incoming: KartaTableView, me: string | undefined): KartaTableView | null {
+  if (dismissedKarta.has(incoming.id)) return current;
+  if (current?.id === incoming.id) {
+    // Never step back to an older version of the same table.
+    const before = STATUS_ORDER[incoming.status] < STATUS_ORDER[current.status];
+    const sameStatus = incoming.status === current.status;
+    const olderGame = sameStatus && (incoming.game?.seq ?? -1) < (current.game?.seq ?? -1);
+    return before || olderGame ? current : incoming;
+  }
+  // A new table I sit at (opened, joined, play again) replaces a finished one.
+  const seated = !!me && incoming.players.some((p) => p.playerId === me && !p.left);
+  if (seated && isLive(incoming) && (!current || !isLive(current))) return incoming;
+  return current;
+}
 
 /** Which match a pushed view should leave on screen. */
 function nextDamaCurrent(current: DamaMatchView | null, incoming: DamaMatchView): DamaMatchView | null {
@@ -109,6 +147,18 @@ function reducer(state: V2State, action: Action): V2State {
     case 'dismissDama':
       if (state.dama.current) dismissedDama.add(state.dama.current.id);
       return { ...state, dama: { ...state.dama, current: null } };
+    case 'setKartaTable':
+      if (action.table) dismissedKarta.delete(action.table.id);
+      return {
+        ...state,
+        karta: {
+          ...state.karta,
+          current: action.table ? (nextKartaCurrent(state.karta.current, action.table, state.player?.id) ?? action.table) : null,
+        },
+      };
+    case 'dismissKarta':
+      if (state.karta.current) dismissedKarta.add(state.karta.current.id);
+      return { ...state, karta: { ...state.karta, current: null } };
     case 'message':
       return applyMessage(state, action.message);
   }
@@ -137,6 +187,13 @@ function applyMessage(state: V2State, message: ServerMessage): V2State {
           current:
             message.dama.current ??
             (state.dama.current && !isLive(state.dama.current) && !dismissedDama.has(state.dama.current.id) ? state.dama.current : null),
+        },
+        karta: {
+          ...message.karta,
+          // Keep showing a finished table's result across a reconnect.
+          current:
+            message.karta.current ??
+            (state.karta.current && !isLive(state.karta.current) && !dismissedKarta.has(state.karta.current.id) ? state.karta.current : null),
         },
       };
     }
@@ -180,6 +237,18 @@ function applyMessage(state: V2State, message: ServerMessage): V2State {
       return { ...state, dama: { ...state.dama, open: message.matches } };
     case 'dama_challenges':
       return { ...state, dama: { ...state.dama, challenges: message.challenges } };
+    case 'karta': {
+      const current = nextKartaCurrent(state.karta.current, message.table, state.player?.id);
+      return current === state.karta.current ? state : { ...state, karta: { ...state.karta, current } };
+    }
+    case 'karta_open':
+      return { ...state, karta: { ...state.karta, open: message.tables } };
+    case 'karta_invites':
+      return { ...state, karta: { ...state.karta, invites: message.invites } };
+    case 'karta_react': {
+      const event: KartaReactionEvent = { id: ++reactionId, tableId: message.tableId, seat: message.seat, reaction: message.reaction };
+      return { ...state, kartaReactions: [...state.kartaReactions, event].slice(-12) };
+    }
     default:
       return state;
   }
@@ -197,6 +266,10 @@ interface V2ContextValue extends V2State {
   setDamaMatch: (match: DamaMatchView | null) => void;
   /** Close a finished Dama match and go back to the Dama lobby. */
   dismissDama: () => void;
+  /** Show a Karta table returned by a REST call right away (the push follows); null after leaving. */
+  setKartaTable: (table: KartaTableView | null) => void;
+  /** Close a finished Karta table and go back to the Karta lobby. */
+  dismissKarta: () => void;
   /** Milliseconds to add to Date.now() to match the server clock (for countdowns). */
   clockOffset: number;
 }
@@ -310,10 +383,24 @@ export const V2RealtimeProvider: React.FC<{
   const dropNotification = useCallback((id: string) => dispatch({ type: 'dropNotification', id }), []);
   const setDamaMatch = useCallback((match: DamaMatchView | null) => dispatch({ type: 'setDamaMatch', match }), []);
   const dismissDama = useCallback(() => dispatch({ type: 'dismissDama' }), []);
+  const setKartaTable = useCallback((table: KartaTableView | null) => dispatch({ type: 'setKartaTable', table }), []);
+  const dismissKarta = useCallback(() => dispatch({ type: 'dismissKarta' }), []);
 
   const value = useMemo<V2ContextValue>(
-    () => ({ ...state, setCurrentHub, dismissHub, setWallet, setPlayer, dropNotification, setDamaMatch, dismissDama, clockOffset }),
-    [state, setCurrentHub, dismissHub, setWallet, setPlayer, dropNotification, setDamaMatch, dismissDama, clockOffset],
+    () => ({
+      ...state,
+      setCurrentHub,
+      dismissHub,
+      setWallet,
+      setPlayer,
+      dropNotification,
+      setDamaMatch,
+      dismissDama,
+      setKartaTable,
+      dismissKarta,
+      clockOffset,
+    }),
+    [state, setCurrentHub, dismissHub, setWallet, setPlayer, dropNotification, setDamaMatch, dismissDama, setKartaTable, dismissKarta, clockOffset],
   );
   return <V2Context.Provider value={value}>{children}</V2Context.Provider>;
 };

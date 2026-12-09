@@ -10,6 +10,7 @@ import { createRealtime, V2_WS_PATH } from "./server/v2/realtime";
 import { initV2 } from "./server/v2/routes";
 import { stopEngine } from "./server/v2/engine";
 import { stopDama } from "./server/v2/dama";
+import { stopKarta } from "./server/v2/karta";
 import { reportEmailStatus } from "./server/v2/mailer";
 
 /** Where the self-hosted PeerJS signalling server lives (the client probes it). */
@@ -106,6 +107,7 @@ async function startServer() {
     shuttingDown = true;
     stopEngine();
     stopDama();
+    stopKarta();
     realtime.close();
     server.close(() => process.exit(exitCode));
     setTimeout(() => process.exit(exitCode), 5000).unref();

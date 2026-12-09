@@ -20,7 +20,7 @@ import { AppError } from './errors';
 
 export interface AccountRef {
   code: string;
-  ownerType: 'player' | 'system' | 'hub' | 'dama';
+  ownerType: 'player' | 'system' | 'hub' | 'dama' | 'karta';
   ownerId: string | null;
   kind: AccountKind;
   allowNegative?: boolean;
@@ -35,6 +35,7 @@ export const Accounts = {
   }),
   escrow: (hubId: string): AccountRef => ({ code: `hub:${hubId}:escrow`, ownerType: 'hub', ownerId: hubId, kind: 'escrow' }),
   damaEscrow: (matchId: string): AccountRef => ({ code: `dama:${matchId}:escrow`, ownerType: 'dama', ownerId: matchId, kind: 'escrow' }),
+  kartaEscrow: (tableId: string): AccountRef => ({ code: `karta:${tableId}:escrow`, ownerType: 'karta', ownerId: tableId, kind: 'escrow' }),
   issuance: { code: 'system:issuance', ownerType: 'system', ownerId: null, kind: 'issuance', allowNegative: true } as AccountRef,
   vault: { code: 'system:vault', ownerType: 'system', ownerId: null, kind: 'vault' } as AccountRef,
 };
@@ -437,6 +438,23 @@ export async function verifyLedger(): Promise<IntegrityReport> {
      WHERE a.kind = 'escrow' AND a.balance <> x.expected`);
   for (const row of damaMismatch) {
     report(`Dama match ${row.id} (${row.status}): escrow holds ${row.balance} coins, expected ${row.expected}.`);
+  }
+
+  // A Karta escrow holds the stakes of everyone who took a seat (including players who
+  // left a running game) while the table is open or running.
+  const { rows: kartaMismatch } = await db.query(`
+    SELECT t.id, t.status, a.balance, x.expected
+      FROM v2_accounts a
+      JOIN v2_karta_tables t ON a.owner_type = 'karta' AND t.id::text = a.owner_id
+      CROSS JOIN LATERAL (
+        SELECT CASE WHEN t.status IN ('waiting', 'active') THEN
+                 coalesce((SELECT sum(coalesce((s.stake->>'bonus')::bigint, 0) + coalesce((s.stake->>'purchased')::bigint, 0)
+                                    + coalesce((s.stake->>'winnings')::bigint, 0))
+                             FROM v2_karta_seats s WHERE s.table_id = t.id), 0)
+               ELSE 0 END AS expected) x
+     WHERE a.kind = 'escrow' AND a.balance <> x.expected`);
+  for (const row of kartaMismatch) {
+    report(`Karta table ${row.id} (${row.status}): escrow holds ${row.balance} coins, expected ${row.expected}.`);
   }
 
   const result: IntegrityReport = {

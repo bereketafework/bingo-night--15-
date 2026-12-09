@@ -59,6 +59,10 @@ export interface EconomyConfig {
   /** Take the house fee from a drawn staked match; otherwise both stakes are refunded in full. */
   damaFeeOnDraw: boolean;
 
+  // --- Karta (Konker and Seka card tables) ---
+  /** Karta tables may be played for coins (same wallet and stake amounts as hubs). */
+  kartaStakesEnabled: boolean;
+
   // --- Buying coins ---
   purchaseMin: number;
   purchaseMax: number;
@@ -106,6 +110,8 @@ export const DEFAULT_ECONOMY_CONFIG: EconomyConfig = {
 
   damaStakesEnabled: true,
   damaFeeOnDraw: false,
+
+  kartaStakesEnabled: true,
 
   purchaseMin: 10,
   purchaseMax: 100_000,
@@ -208,6 +214,7 @@ export function validateEconomyConfig(
   need(isInt(c.maxSavedCards, 0, 200), 'Saved cards per player must be 0-200.');
   need(typeof c.damaStakesEnabled === 'boolean', 'damaStakesEnabled must be true or false.');
   need(typeof c.damaFeeOnDraw === 'boolean', 'damaFeeOnDraw must be true or false.');
+  need(typeof c.kartaStakesEnabled === 'boolean', 'kartaStakesEnabled must be true or false.');
 
   need(isInt(c.purchaseMin, 1, MAX_COIN_AMOUNT), 'Minimum purchase must be at least 1.');
   need(isInt(c.purchaseMax, 1, MAX_COIN_AMOUNT) && c.purchaseMax >= c.purchaseMin, 'Maximum purchase must be at least the minimum.');
@@ -256,6 +263,7 @@ export type PublicEconomyConfig = Pick<
   | 'maxSavedCards'
   | 'damaStakesEnabled'
   | 'damaFeeOnDraw'
+  | 'kartaStakesEnabled'
   | 'purchaseMin'
   | 'purchaseMax'
   | 'paymentInstructions'

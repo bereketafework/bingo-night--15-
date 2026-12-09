@@ -8,6 +8,7 @@ import { common } from './common';
 import { player } from './player';
 import { admin } from './admin';
 import { dama } from './dama';
+import { karta } from './karta';
 
 export type Dictionary = Record<string, string>;
 export interface DictionaryPair {
@@ -16,8 +17,8 @@ export interface DictionaryPair {
 }
 
 const merged: Record<Language, Dictionary> = {
-  en: { ...common.en, ...player.en, ...admin.en, ...dama.en },
-  am: { ...common.am, ...player.am, ...admin.am, ...dama.am },
+  en: { ...common.en, ...player.en, ...admin.en, ...dama.en, ...karta.en },
+  am: { ...common.am, ...player.am, ...admin.am, ...dama.am, ...karta.am },
 };
 
 const interpolate = (text: string, vars?: Record<string, string | number>) =>

@@ -22,9 +22,12 @@ import AppErrorBoundary from '../../../components/AppErrorBoundary';
 import GameSwitcher, { type GameKind } from './GameSwitcher';
 import DamaChallenges from './dama/DamaChallenges';
 import { CapDefs } from './dama/Cap';
+import KartaInvites from './karta/KartaInvites';
 
 // Dama's board, rules engine and computer opponent load the first time Dama is opened.
 const DamaHome = lazy(() => import('./dama/DamaHome'));
+// The same for Karta's cards, rules engine and computer players.
+const KartaHome = lazy(() => import('./karta/KartaHome'));
 
 export type Tab = 'play' | 'cards' | 'wallet' | 'history' | 'profile';
 
@@ -40,7 +43,7 @@ const TABS: Tab[] = ['play', 'cards', 'wallet', 'history', 'profile'];
 
 const PlayerShell: React.FC<{ onLogout: () => Promise<void> }> = ({ onLogout }) => {
   const { t } = useV2Text();
-  const { ready, status, wallet, currentHub, invites, player, dama } = useV2();
+  const { ready, status, wallet, currentHub, invites, player, dama, karta } = useV2();
   const [tab, setTab] = useState<Tab>('play');
   const [game, setGame] = usePersistentState<GameKind>('bingo_v2_game', 'bingo');
   const [invitesOpen, setInvitesOpen] = useState(false);
@@ -74,17 +77,33 @@ const PlayerShell: React.FC<{ onLogout: () => Promise<void> }> = ({ onLogout }) 
     previousDama.current = damaLiveId;
   }, [damaLiveId, setGame]);
 
+  // And for a Karta table I sit at (opened, joined, accepted invitation, play again).
+  const kartaTable = karta.current;
+  const kartaSeat = kartaTable?.players.find((p) => p.playerId === player?.id);
+  const kartaLiveId =
+    kartaTable && kartaSeat && !kartaSeat.left && (kartaTable.status === 'waiting' || kartaTable.status === 'active') ? kartaTable.id : null;
+  const previousKarta = useRef<string | null>(kartaLiveId);
+  useEffect(() => {
+    if (kartaLiveId && kartaLiveId !== previousKarta.current) {
+      setGame('karta');
+      setTab('play');
+      setInvitesOpen(false);
+    }
+    previousKarta.current = kartaLiveId;
+  }, [kartaLiveId, setGame]);
+
   const actionable = invites.filter((i) => (i.kind === 'invite' && i.playerId === player?.id) || (i.kind === 'request' && i.playerId !== player?.id));
   const inLiveHub = currentHub && (currentHub.status === 'waiting' || currentHub.status === 'running');
   // Ask before a reload or closing the tab drops me out of a game in play: numbers keep
-  // being called and Dama clocks keep running while the page loads again.
+  // being called, Dama clocks and Karta turn timers keep running while the page loads again.
   const playingBingo = currentHub?.status === 'running' && currentHub.me?.status === 'active';
   const playingDama = damaMatch?.status === 'active' && !!damaMatch.me;
-  useLeaveGuard(playingBingo || playingDama);
-  const bell = actionable.length + dama.challenges.length;
-  const liveHere = game === 'dama' ? !!damaLiveId : !!inLiveHub;
-  const tabLabel = (item: Tab) =>
-    item === 'play' ? (liveHere ? t('player.nav.game') : game === 'dama' ? t('game.dama') : t('player.nav.lobby')) : t(`player.nav.${item}`);
+  const playingKarta = kartaTable?.status === 'active' && !!kartaSeat && !kartaSeat.left;
+  useLeaveGuard(playingBingo || playingDama || playingKarta);
+  const bell = actionable.length + dama.challenges.length + karta.invites.length;
+  const liveHere = game === 'dama' ? !!damaLiveId : game === 'karta' ? !!kartaLiveId : !!inLiveHub;
+  const gameName = game === 'dama' ? t('game.dama') : game === 'karta' ? t('game.karta') : t('player.nav.lobby');
+  const tabLabel = (item: Tab) => (item === 'play' ? (liveHere ? t('player.nav.game') : gameName) : t(`player.nav.${item}`));
   const switcher = (
     <GameSwitcher
       value={game}
@@ -92,7 +111,7 @@ const PlayerShell: React.FC<{ onLogout: () => Promise<void> }> = ({ onLogout }) 
         setGame(next);
         setTab('play');
       }}
-      alerts={{ bingo: !!inLiveHub, dama: !!damaLiveId || dama.challenges.length > 0 }}
+      alerts={{ bingo: !!inLiveHub, dama: !!damaLiveId || dama.challenges.length > 0, karta: !!kartaLiveId || karta.invites.length > 0 }}
     />
   );
 
@@ -178,6 +197,10 @@ const PlayerShell: React.FC<{ onLogout: () => Promise<void> }> = ({ onLogout }) 
                   <Suspense fallback={<CoinLoader size="lg" className="py-24" label={t('player.shell.connecting')} />}>
                     <DamaHome />
                   </Suspense>
+                ) : game === 'karta' ? (
+                  <Suspense fallback={<CoinLoader size="lg" className="py-24" label={t('player.shell.connecting')} />}>
+                    <KartaHome />
+                  </Suspense>
                 ) : currentHub ? (
                   <HubRoom hub={currentHub} />
                 ) : (
@@ -224,8 +247,14 @@ const PlayerShell: React.FC<{ onLogout: () => Promise<void> }> = ({ onLogout }) 
               <DamaChallenges />
             </section>
           )}
+          {karta.invites.length > 0 && (
+            <section className="mt-4">
+              <h3 className="mb-2 text-xs font-semibold tracking-wider text-gray-500 uppercase">{t('karta.invites.title')}</h3>
+              <KartaInvites onJoined={() => setInvitesOpen(false)} />
+            </section>
+          )}
           <div className="mt-4">
-            <InvitesList showEmpty={dama.challenges.length === 0} />
+            <InvitesList showEmpty={dama.challenges.length === 0 && karta.invites.length === 0} />
           </div>
         </div>
       </Modal>
@@ -233,7 +262,7 @@ const PlayerShell: React.FC<{ onLogout: () => Promise<void> }> = ({ onLogout }) 
       <ConfirmDialog
         open={confirmLogout}
         title={t('player.shell.logout')}
-        message={inLiveHub || damaLiveId ? t('player.shell.logout_in_game') : t('player.shell.logout_confirm')}
+        message={inLiveHub || damaLiveId || kartaLiveId ? t('player.shell.logout_in_game') : t('player.shell.logout_confirm')}
         confirmLabel={t('player.shell.logout')}
         cancelLabel={t('common.cancel')}
         tone="primary"

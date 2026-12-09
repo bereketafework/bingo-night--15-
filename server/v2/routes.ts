@@ -18,6 +18,7 @@ import * as hubs from './hubs';
 import * as admin from './admin';
 import * as cards from './cards';
 import * as dama from './dama';
+import * as karta from './karta';
 import { verifyLedger } from './ledger';
 import { presence } from './state';
 import { audit, type StaffActor } from './audit';
@@ -34,6 +35,7 @@ export function initV2(): Promise<void> {
     await ensureV2Schema();
     await startEngine();
     await dama.startDama();
+    await karta.startKarta();
   })().catch((err) => {
     ready = null;
     throw err;
@@ -42,13 +44,17 @@ export function initV2(): Promise<void> {
 }
 
 registerVersionSwitchHooks({
-  // Open or running Dama matches count as live games too: switching to v1 calls them off and refunds their stakes.
-  countLiveHubs: async () => (await hubs.countLiveHubs()) + (await dama.countLiveMatches()),
+  // Open or running Dama matches and Karta tables count as live games too: switching
+  // to v1 calls them off and refunds their stakes.
+  countLiveHubs: async () => (await hubs.countLiveHubs()) + (await dama.countLiveMatches()) + (await karta.countLiveTables()),
   cancelLiveHubs: async (actor) =>
-    (await hubs.cancelAllLiveHubs('version_switch', toStaffActor(actor))) + (await dama.closeAllLiveMatches('version_switch')),
+    (await hubs.cancelAllLiveHubs('version_switch', toStaffActor(actor))) +
+    (await dama.closeAllLiveMatches('version_switch')) +
+    (await karta.closeAllLiveTables('version_switch')),
   onSwitched: (from, to, actor) => {
     if (to === 'v1') {
       dama.closeAllLiveMatches('version_switch').catch((err) => console.error('[v2] Could not close Dama matches:', err.message));
+      karta.closeAllLiveTables('version_switch').catch((err) => console.error('[v2] Could not close Karta tables:', err.message));
       disconnectAll('version_switched');
     }
     audit(pool(), toStaffActor(actor), 'app.version_switch', 'app', 'version', { from, to }).catch((err) =>
@@ -278,6 +284,26 @@ player.post('/dama/matches/:id/draw', handle(async (req, res) => dama.answerDraw
 player.post('/dama/matches/:id/takeback', handle(async (req, res) => dama.answerTakeBack(playerOf(res), param(req, 'id'), req.body?.choice)));
 player.post('/dama/matches/:id/claim', handle(async (req, res) => dama.claimAbandoned(playerOf(res), param(req, 'id'))));
 player.post('/dama/matches/:id/rematch', handle(async (req, res) => dama.requestRematch(playerOf(res), param(req, 'id'))));
+
+// Karta (Konker and Seka card tables for 2-5 players, free or for coins from the same wallet)
+player.get('/karta', handle(async (_req, res) => karta.getSnapshot(pool(), playerOf(res).id)));
+player.get('/karta/history', handle(async (_req, res) => karta.listKartaHistory(playerOf(res).id)));
+player.post('/karta/tables', handle(async (req, res) => karta.createTable(playerOf(res), req.body ?? {}), 201));
+player.get('/karta/tables/:id', handle(async (req, res) => karta.getTableView(pool(), param(req, 'id'), playerOf(res).id)));
+player.post('/karta/tables/:id/join', handle(async (req, res) => karta.joinTable(playerOf(res), param(req, 'id'))));
+player.post('/karta/tables/:id/start', handle(async (req, res) => karta.startNow(playerOf(res), param(req, 'id'))));
+player.post('/karta/tables/:id/leave', handle(async (req, res) => karta.leaveTable(playerOf(res), param(req, 'id'))));
+player.post('/karta/tables/:id/invite', handle(async (req, res) => karta.invitePlayer(playerOf(res), param(req, 'id'), req.body?.playerId)));
+player.post(
+  '/karta/tables/:id/decline',
+  handle(async (req, res) => {
+    await karta.declineInvite(playerOf(res), param(req, 'id'));
+    return { ok: true };
+  }),
+);
+player.post('/karta/tables/:id/action', handle(async (req, res) => karta.playAction(playerOf(res), param(req, 'id'), req.body ?? {})));
+player.post('/karta/tables/:id/rematch', handle(async (req, res) => karta.requestRematch(playerOf(res), param(req, 'id'))));
+player.post('/karta/tables/:id/react', handle(async (req, res) => karta.sendReaction(playerOf(res), param(req, 'id'), req.body ?? {})));
 player.get(
   '/online',
   handle(async () => ({ count: presence.count() })),
@@ -312,6 +338,7 @@ adminRouter.post(
     if (profile.status === 'suspended') {
       await hubs.removeFromWaitingHubs(profile.id);
       await dama.removeSuspendedPlayer(profile.id);
+      await karta.removeSuspendedPlayer(profile.id);
     }
     return profile;
   }),

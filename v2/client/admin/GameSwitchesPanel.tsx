@@ -1,5 +1,5 @@
 // Super Admin on/off switches that take effect at once, laid out like the app
-// version switch: coin returns to the admin, and Dama matches played for coins.
+// version switch: coin returns to the admin, and Dama matches and Karta tables played for coins.
 import React, { useState } from 'react';
 import type { EconomyConfig } from '../../shared/config';
 import { adminApi, V2ApiError } from '../api';
@@ -9,8 +9,8 @@ import { useToast } from '../../../components/Toast';
 import { useV2Text } from '../i18n';
 import { ErrorBlock, LoadingBlock, useResource } from './kit';
 
-type SwitchKey = Extract<keyof EconomyConfig, 'returnsEnabled' | 'damaStakesEnabled'>;
-const SWITCHES: SwitchKey[] = ['returnsEnabled', 'damaStakesEnabled'];
+type SwitchKey = Extract<keyof EconomyConfig, 'returnsEnabled' | 'damaStakesEnabled' | 'kartaStakesEnabled'>;
+const SWITCHES: SwitchKey[] = ['returnsEnabled', 'damaStakesEnabled', 'kartaStakesEnabled'];
 
 const ChoiceCard: React.FC<{ active: boolean; title: string; description: string; tone: 'on' | 'off' }> = ({ active, title, description, tone }) => {
   const { t } = useV2Text();
