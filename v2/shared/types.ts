@@ -2,6 +2,7 @@
 import type { BingoCard } from '../../types';
 import type { CallSpeed, PublicEconomyConfig, WalletBucket } from './config';
 import type { DamaMatchSummary, DamaMatchView, DamaSnapshot } from './dama/match';
+import type { KartaSnapshot, KartaTableSummary, KartaTableView } from './karta/table';
 
 export type AppVersion = 'v1' | 'v2';
 
@@ -265,6 +266,8 @@ export interface OnlinePlayer {
   hubId: string | null;
   /** Dama: waiting for an opponent, or playing a match. */
   dama: 'idle' | 'waiting' | 'playing';
+  /** Karta: at an open table, or playing. */
+  karta: 'idle' | 'waiting' | 'playing';
 }
 
 export type NotificationKind =
@@ -282,7 +285,9 @@ export type NotificationKind =
   | 'balance_adjusted'
   | 'dama_challenge'
   | 'dama_declined'
-  | 'dama_joined';
+  | 'dama_joined'
+  | 'karta_invite'
+  | 'karta_declined';
 
 export interface PlayerNotification {
   id: string;
@@ -294,6 +299,8 @@ export interface PlayerNotification {
   requestId?: string;
   /** Dama match the notification is about. */
   matchId?: string;
+  /** Karta table the notification is about. */
+  tableId?: string;
 }
 
 // --- WebSocket messages (server -> client) ---
@@ -309,6 +316,7 @@ export type ServerMessage =
       invites: HubJoinRequest[];
       config: PublicEconomyConfig;
       dama: DamaSnapshot;
+      karta: KartaSnapshot;
     }
   | { type: 'online'; players: OnlinePlayer[] }
   | { type: 'hubs'; hubs: HubSummary[] }
@@ -323,6 +331,11 @@ export type ServerMessage =
   | { type: 'dama'; match: DamaMatchView }
   | { type: 'dama_open'; matches: DamaMatchSummary[] }
   | { type: 'dama_challenges'; challenges: DamaMatchSummary[] }
+  | { type: 'karta'; table: KartaTableView }
+  | { type: 'karta_open'; tables: KartaTableSummary[] }
+  | { type: 'karta_invites'; invites: KartaTableSummary[] }
+  /** Someone at my Karta table sent a quick reaction (an emoji or a short phrase). */
+  | { type: 'karta_react'; tableId: string; seat: number; reaction: string }
   | { type: 'session_ended'; reason: 'logout' | 'suspended' | 'revoked' | 'version_switched' }
   | { type: 'pong' };
 
@@ -388,7 +401,7 @@ export interface AdminPlayerDetail extends AdminPlayerRow {
 export interface LedgerEntryView {
   accountCode: string;
   accountKind: AccountKind;
-  ownerType: 'player' | 'system' | 'hub' | 'dama';
+  ownerType: 'player' | 'system' | 'hub' | 'dama' | 'karta';
   ownerId: string | null;
   ownerName: string | null;
   amount: number;

@@ -2,7 +2,8 @@
 export type DamaSound = 'move' | 'capture' | 'crown' | 'win' | 'lose' | 'draw' | 'alert';
 
 let audio: AudioContext | null = null;
-function context(): AudioContext | null {
+/** The page's one audio context (Karta's card sounds share it). */
+export function context(): AudioContext | null {
   if (typeof window === 'undefined') return null;
   if (!audio) {
     const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;

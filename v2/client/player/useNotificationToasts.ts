@@ -41,6 +41,10 @@ export function notificationText(
     const translated = t(reasonKey);
     params.reason = translated === reasonKey ? String(notification.params.reason) : translated;
   }
+  // Karta invitations name the game (Konker or Seka).
+  if (notification.kind === 'karta_invite' && typeof params.mode === 'string') {
+    params.mode = t(`karta.mode.${params.mode}`);
+  }
   switch (notification.kind) {
     case 'request_approved':
     case 'request_rejected':

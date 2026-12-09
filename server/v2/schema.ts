@@ -439,6 +439,63 @@ ALTER TABLE v2_dama_matches
 CREATE INDEX v2_dama_matches_stake_idx ON v2_dama_matches (stake) WHERE status = 'waiting';
 `,
   },
+  {
+    version: 6,
+    name: 'karta card tables',
+    sql: `
+-- Karta (Konker and Seka): card tables for 2 to 5 players, free or played for coins.
+-- state: the whole game (every hand and the stock order) as the shared rules keep it;
+-- players only ever receive their own view of it. deadline: when the player to move
+-- runs out of time, or when the next round is dealt.
+CREATE TABLE v2_karta_tables (
+  id             UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  code           TEXT NOT NULL UNIQUE,
+  owner_id       UUID NOT NULL REFERENCES v2_players(id),
+  mode           TEXT NOT NULL CHECK (mode IN ('konker', 'seka')),
+  rules          JSONB NOT NULL,
+  seats          INT NOT NULL CHECK (seats BETWEEN 2 AND 5),
+  turn_seconds   INT NOT NULL CHECK (turn_seconds BETWEEN 10 AND 600),
+  visibility     TEXT NOT NULL CHECK (visibility IN ('public', 'private')),
+  status         TEXT NOT NULL CHECK (status IN ('waiting', 'active', 'finished', 'cancelled')),
+  state          JSONB,
+  deadline       TIMESTAMPTZ,
+  stake          INT NOT NULL DEFAULT 0 CHECK (stake >= 0),
+  fee_bps        INT NOT NULL DEFAULT 0 CHECK (fee_bps BETWEEN 0 AND 5000),
+  invited        UUID[] NOT NULL DEFAULT '{}',
+  rematch_id     UUID,
+  cancel_reason  TEXT,
+  created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+  expires_at     TIMESTAMPTZ NOT NULL,
+  started_at     TIMESTAMPTZ,
+  finished_at    TIMESTAMPTZ
+);
+CREATE INDEX v2_karta_tables_open_idx ON v2_karta_tables (status, visibility, created_at);
+CREATE INDEX v2_karta_tables_invited_idx ON v2_karta_tables USING gin (invited) WHERE status = 'waiting';
+
+-- One row per player at a table. entry_id: names this seating in the ledger (a
+-- player who leaves an open table and comes back gets a new one). seat: their
+-- place once the game starts. stake: which wallet buckets paid their stake (refunds
+-- go back to the same buckets). payout: coins paid to them when the table closed
+-- (prize or refund). left_at: they left or were dropped; in a running game their
+-- stake stays in the pot.
+CREATE TABLE v2_karta_seats (
+  table_id   UUID NOT NULL REFERENCES v2_karta_tables(id) ON DELETE CASCADE,
+  entry_id   UUID NOT NULL DEFAULT gen_random_uuid(),
+  player_id  UUID NOT NULL REFERENCES v2_players(id),
+  seat       INT,
+  stake      JSONB,
+  payout     INT,
+  left_at    TIMESTAMPTZ,
+  joined_at  TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+  PRIMARY KEY (table_id, player_id)
+);
+CREATE INDEX v2_karta_seats_player_idx ON v2_karta_seats (player_id, joined_at DESC);
+
+-- Staked tables keep every stake in their own escrow account ("karta:<id>:escrow").
+ALTER TABLE v2_accounts DROP CONSTRAINT v2_accounts_owner_type_check;
+ALTER TABLE v2_accounts ADD CONSTRAINT v2_accounts_owner_type_check CHECK (owner_type IN ('player', 'system', 'hub', 'dama', 'karta'));
+`,
+  },
 ];
 
 const MIGRATION_LOCK = 0x6269_6e67; // "bing"

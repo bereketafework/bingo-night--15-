@@ -7,9 +7,10 @@ import { useV2Text } from '../i18n';
 import { CoinAmount } from '../components/Coin';
 import { ErrorBox, usePatternName } from './shared';
 import DamaHistory from './dama/DamaHistory';
+import KartaHistory from './karta/KartaHistory';
 import type { GameKind } from './GameSwitcher';
 
-/** Past games of either game, Bingo or Dama. */
+/** Past games of each game: Bingo, Dama or Karta. */
 const History: React.FC<{ game: GameKind }> = ({ game }) => {
   const { t } = useV2Text();
   const [shown, setShown] = useState<GameKind>(game);
@@ -27,10 +28,11 @@ const History: React.FC<{ game: GameKind }> = ({ game }) => {
           options={[
             { value: 'bingo', label: t('game.bingo') },
             { value: 'dama', label: t('game.dama') },
+            { value: 'karta', label: t('game.karta') },
           ]}
         />
       </div>
-      {shown === 'bingo' ? <BingoHistory /> : <DamaHistory />}
+      {shown === 'bingo' ? <BingoHistory /> : shown === 'dama' ? <DamaHistory /> : <KartaHistory />}
     </div>
   );
 };

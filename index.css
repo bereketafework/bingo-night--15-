@@ -16,6 +16,9 @@
   --animate-dama-crown: dama-crown 0.6s cubic-bezier(0.2, 1.5, 0.4, 1) both;
   --animate-dama-think: dama-think 1.2s ease-in-out infinite;
   --animate-dama-wrong: dama-wrong 1.4s ease-out both;
+  --animate-pulse-soft: pulse-soft 1.6s ease-in-out infinite;
+  --animate-card-in: card-in 0.32s cubic-bezier(0.2, 1.2, 0.4, 1) both;
+  --animate-card-reveal: card-reveal 0.46s cubic-bezier(0.2, 0.9, 0.3, 1) both;
 
   @keyframes fade-in {
     from { opacity: 0; }
@@ -51,6 +54,21 @@
   @keyframes dama-wrong {
     0%, 30% { opacity: 1; }
     100% { opacity: 0; }
+  }
+  /* Karta: the pile or meld you can use now breathes softly. */
+  @keyframes pulse-soft {
+    0%, 100% { filter: brightness(1); }
+    50% { filter: brightness(1.18); }
+  }
+  /* Karta: a card landing on the table or in a hand. */
+  @keyframes card-in {
+    from { opacity: 0; transform: translateY(-0.6em) scale(0.9); }
+    to { opacity: 1; transform: none; }
+  }
+  /* Karta: a dealt hand picked up and turned over, card by card. */
+  @keyframes card-reveal {
+    from { opacity: 0; transform: perspective(30em) rotateY(88deg) translateY(-0.4em); }
+    to { opacity: 1; transform: none; }
   }
   /* v2: the flat coin turning around its vertical axis. */
   @keyframes coin-spin {

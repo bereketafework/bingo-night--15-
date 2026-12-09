@@ -52,20 +52,24 @@ export async function grantSignupBonus(tx: Tx, playerId: string, amount: number)
   });
 }
 
-// --- Stakes, refunds and payouts (bingo hubs and Dama matches share one wallet) ---
+// --- Stakes, refunds and payouts (bingo hubs, Dama matches and Karta tables share one wallet) ---
 
 export type StakeBreakdown = Record<WalletBucket, number>;
 
-/** Where staked coins wait until a game is settled: a hub's or a Dama match's escrow. */
+/** Where staked coins wait until a game is settled: a hub's, a Dama match's or a Karta table's escrow. */
 export interface StakeTarget {
   escrow: AccountRef;
-  reference: { type: 'hub' | 'dama'; id: string };
+  reference: { type: 'hub' | 'dama' | 'karta'; id: string };
 }
 
 export const hubTarget = (hubId: string): StakeTarget => ({ escrow: Accounts.escrow(hubId), reference: { type: 'hub', id: hubId } });
 export const damaTarget = (matchId: string): StakeTarget => ({
   escrow: Accounts.damaEscrow(matchId),
   reference: { type: 'dama', id: matchId },
+});
+export const kartaTarget = (tableId: string): StakeTarget => ({
+  escrow: Accounts.kartaEscrow(tableId),
+  reference: { type: 'karta', id: tableId },
 });
 
 export const stakeTotal = (b: StakeBreakdown | null | undefined): number => (b ? b.bonus + b.purchased + b.winnings : 0);

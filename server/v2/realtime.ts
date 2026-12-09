@@ -15,6 +15,7 @@ import { authenticateSession, getProfile } from './players';
 import { getWallet } from './wallet';
 import { currentHubId, getHubDetail, listInvitesFor, listLobbyHubs } from './hubs';
 import * as dama from './dama';
+import * as karta from './karta';
 import { getConfig } from './config';
 import { isV2Active } from '../appVersion';
 
@@ -85,12 +86,14 @@ async function computeOnline(): Promise<OnlinePlayer[]> {
       ORDER BY p.name`,
     [ids],
   );
+  const kartaStatus = await karta.statusesFor(rows.map((r) => r.id));
   return rows.map((r) => ({
     id: r.id,
     name: r.name,
     hubId: r.hub_id,
     status: r.hub_status === 'running' ? 'playing' : r.hub_status === 'waiting' ? 'waiting' : 'idle',
     dama: r.dama_status === 'active' ? 'playing' : r.dama_status === 'waiting' ? 'waiting' : 'idle',
+    karta: kartaStatus.get(r.id) ?? 'idle',
   }));
 }
 
@@ -132,6 +135,38 @@ function announceDamaPresence(playerId: string): void {
       if (!matchId) return;
       pendingDama.push(matchId);
       flushDama();
+    })
+    .catch(() => {});
+}
+
+const broadcastKartaOpen = debounce(async () => {
+  broadcast({ type: 'karta_open', tables: await karta.listOpenTables() });
+}, 250);
+
+/** Sends every player at a Karta table their own view of it (their hand, nobody else's). */
+async function pushKarta(tableId: string): Promise<void> {
+  const { rows } = await pool().query('SELECT player_id FROM v2_karta_seats WHERE table_id = $1', [tableId]);
+  for (const { player_id: playerId } of rows) {
+    if (!byPlayer.has(playerId)) continue;
+    sendToPlayer(playerId, { type: 'karta', table: await karta.getTableView(pool(), tableId, playerId) });
+  }
+}
+
+const pendingKarta: string[] = [];
+const flushKarta = debounce(async () => {
+  // In order, so a finished table is pushed before the rematch that follows it.
+  const ids = [...new Set(pendingKarta.splice(0))];
+  for (const tableId of ids) await pushKarta(tableId);
+}, 30);
+
+/** Tells the others at a player's Karta table that they connected or dropped. */
+function announceKartaPresence(playerId: string): void {
+  karta
+    .currentTableId(pool(), playerId)
+    .then((tableId) => {
+      if (!tableId) return;
+      pendingKarta.push(tableId);
+      flushKarta();
     })
     .catch(() => {});
 }
@@ -224,6 +259,29 @@ function subscribe(): void {
       .then((challenges) => sendToPlayer(playerId, { type: 'dama_challenges', challenges }))
       .catch((err) => log('challenge push failed', err));
   });
+  events.on('karta', (tableId) => {
+    pendingKarta.push(tableId);
+    flushKarta();
+  });
+  events.on('kartaReact', (tableId, seat, reaction) => {
+    pool()
+      .query('SELECT player_id FROM v2_karta_seats WHERE table_id = $1 AND left_at IS NULL', [tableId])
+      .then(({ rows }) => {
+        for (const { player_id: playerId } of rows) if (byPlayer.has(playerId)) sendToPlayer(playerId, { type: 'karta_react', tableId, seat, reaction });
+      })
+      .catch((err) => log('karta reaction push failed', err));
+  });
+  events.on('kartaLobby', () => {
+    broadcastKartaOpen();
+    broadcastOnline();
+  });
+  events.on('kartaInvites', (playerId) => {
+    if (!byPlayer.has(playerId)) return;
+    karta
+      .listInvitesFor(pool(), playerId)
+      .then((invites) => sendToPlayer(playerId, { type: 'karta_invites', invites }))
+      .catch((err) => log('karta invite push failed', err));
+  });
   events.on('config', () => {
     getConfig()
       .then((config) => broadcast({ type: 'config', config: publicConfig(config) }))
@@ -254,6 +312,7 @@ function register(client: Client, playerId: string): void {
       .then(({ rows }) => rows[0] && events.emit('hub', rows[0].hub_id))
       .catch(() => {});
     announceDamaPresence(playerId);
+    announceKartaPresence(playerId);
   }
 }
 
@@ -270,12 +329,13 @@ function unregister(client: Client): void {
       .then((hubId) => hubId && events.emit('hub', hubId))
       .catch(() => {});
     announceDamaPresence(playerId);
+    announceKartaPresence(playerId);
   }
 }
 
 async function sendHello(client: Client, playerId: string): Promise<void> {
   const db = pool();
-  const [player, wallet, hubs, hubId, invites, config, damaSnapshot] = await Promise.all([
+  const [player, wallet, hubs, hubId, invites, config, damaSnapshot, kartaSnapshot] = await Promise.all([
     getProfile(db, playerId),
     getWallet(db, playerId),
     listLobbyHubs(),
@@ -283,6 +343,7 @@ async function sendHello(client: Client, playerId: string): Promise<void> {
     listInvitesFor(db, playerId),
     getConfig(),
     dama.getSnapshot(db, playerId),
+    karta.getSnapshot(db, playerId),
   ]);
   if (onlineCache.length === 0 || !onlineCache.some((p) => p.id === playerId)) onlineCache = await computeOnline();
   send(client, {
@@ -295,6 +356,7 @@ async function sendHello(client: Client, playerId: string): Promise<void> {
     invites,
     config: publicConfig(config),
     dama: damaSnapshot,
+    karta: kartaSnapshot,
   });
 }
 

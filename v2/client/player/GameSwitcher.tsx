@@ -1,10 +1,11 @@
-// Picks which game the Play tab shows: Bingo or Dama.
+// Picks which game the Play tab shows: Bingo, Dama or Karta.
 import React from 'react';
 import { cx } from '../../../components/ui';
 import { useV2Text } from '../i18n';
 import { MiniCap } from './dama/Cap';
+import { KartaGlyph } from './karta/parts';
 
-export type GameKind = 'bingo' | 'dama';
+export type GameKind = 'bingo' | 'dama' | 'karta';
 
 const BingoBall: React.FC<{ className?: string }> = ({ className }) => (
   <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
@@ -25,7 +26,7 @@ const BingoBall: React.FC<{ className?: string }> = ({ className }) => (
 const GameSwitcher: React.FC<{
   value: GameKind;
   onChange: (game: GameKind) => void;
-  /** Something waits in the other game (a live hub, a Dama challenge or match). */
+  /** Something waits in another game (a live hub, a Dama challenge or match, a Karta table or invitation). */
   alerts?: Partial<Record<GameKind, boolean>>;
   className?: string;
 }> = ({ value, onChange, alerts, className }) => {
@@ -33,6 +34,7 @@ const GameSwitcher: React.FC<{
   const games: { id: GameKind; icon: React.ReactNode; label: string; hint: string }[] = [
     { id: 'bingo', icon: <BingoBall className="size-5" />, label: t('game.bingo'), hint: t('game.bingo_hint') },
     { id: 'dama', icon: <MiniCap side="dark" king className="size-5" />, label: t('game.dama'), hint: t('game.dama_hint') },
+    { id: 'karta', icon: <KartaGlyph className="size-5" />, label: t('game.karta'), hint: t('game.karta_hint') },
   ];
   return (
     <div role="radiogroup" aria-label={t('game.switcher')} className={cx('flex items-center gap-0.5 rounded-xl bg-black/40 p-1 ring-1 ring-white/10', className)}>
